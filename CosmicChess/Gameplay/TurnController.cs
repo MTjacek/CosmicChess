@@ -23,6 +23,10 @@ public class TurnController
     public event Action<Piece> PieceSlain;
     public event Action<Player, BuffType> BuffGained;
     public event Action<Player> PlayerDefeated;
+    public event Action<Player> TurnStarted;
+
+    public Vector2 AimBaseTarget => _baseTarget;
+    public Vector2 AimExtensionTarget => _committedPosition;
 
     private Vector2 _aimRawTarget;
     private Vector2 _baseTarget;
@@ -280,6 +284,7 @@ public class TurnController
         SelectedPiece = null;
         _activePlayerIndex = (_activePlayerIndex + 1) % _players.Count;
         ActivePlayer = _players[_activePlayerIndex];
+        TurnStarted?.Invoke(ActivePlayer);
         SetPhase(TurnPhase.Idle);
     }
 

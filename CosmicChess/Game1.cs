@@ -15,16 +15,30 @@ public class Game1 : Game
     private SpriteBatch _spriteBatch;
     private Texture2D _pixel;
 
-    private Piece _piece;
-    private MoveState _moveState = MoveState.Idle;
-    private AnimChannel _moveChannel = new();
+    // Game model
+    private Board _board;
+    private TurnController _turn;
+    private Player[] _players;
+
+    // Move animation
+    private readonly AnimChannel _moveAnim = new();
     private Vector2 _moveStart;
     private Vector2 _moveTarget;
-    private Vector2 _aimTarget;
+    private Piece _movePiece;
     private readonly List<Vector2> _trail = new();
     private const int MaxTrailLength = 16;
 
+    // Transient feedback
+    private float _bannerTimer;
+    private string _bannerText = "";
+    private Color _bannerColor = Color.White;
+    private readonly Dictionary<Piece, float> _slayTimers = new();
+    private readonly Random _rand = new();
+
+    // Input
     private MouseState _previousMouse;
+    private KeyboardState _previousKeyboard;
+    private float _keyboardAimAngle;
 
     public Game1()
     {
@@ -50,130 +64,283 @@ public class Game1 : Game
         _pixel = new Texture2D(GraphicsDevice, 1, 1);
         _pixel.SetData(new[] { Color.White });
 
-        Vector2 center = new(GraphicsDevice.Viewport.Width / 2f, GraphicsDevice.Viewport.Height / 2f);
-        _piece = new Piece(center, new Color(80, 180, 255));
-        _moveStart = center;
-        _moveTarget = center;
+        int margin = (int)(Piece.DefaultPieceRadius * 2);
+        _board = new Board(
+            GraphicsDevice.Viewport.Width,
+            GraphicsDevice.Viewport.Height,
+            margin);
+
+        var player0 = new Player(0, new Color(0, 220, 255), "Player 1");
+        var player1 = new Player(1, new Color(255, 100, 30), "Player 2");
+
+        CreatePiecesForPlayer(player0, 0);
+        CreatePiecesForPlayer(player1, 1);
+
+        _players = [player0, player1];
+
+        _turn = new TurnController();
+        _turn.StartGame(_players, _board);
+
+        _turn.PieceSelected += OnPieceSelected;
+        _turn.PieceMoved += OnPieceMoved;
+        _turn.PieceSlain += OnPieceSlain;
+        _turn.BuffGained += OnBuffGained;
+        _turn.PlayerDefeated += OnPlayerDefeated;
+        _turn.TurnStarted += OnTurnStarted;
+
+        ShowBanner($"{_turn.ActivePlayer.Name} — Select", _turn.ActivePlayer.Color);
+    }
+
+    private void CreatePiecesForPlayer(Player player, int side)
+    {
+        // side 0 starts at the bottom, side 1 starts at the top.
+        float yKing = side == 0 ? 0.85f : 0.15f;
+        float ySpear = side == 0 ? 0.65f : 0.35f;
+
+        var king = new Piece(player, PieceType.King, _board.RelativePosition(0.5f, yKing));
+        var left = new Piece(player, PieceType.SpearmanLeft, _board.RelativePosition(0.3f, ySpear));
+        var middle = new Piece(player, PieceType.SpearmanMiddle, _board.RelativePosition(0.5f, ySpear));
+        var right = new Piece(player, PieceType.SpearmanRight, _board.RelativePosition(0.7f, ySpear));
+
+        player.AddPiece(king);
+        player.AddPiece(left);
+        player.AddPiece(middle);
+        player.AddPiece(right);
+    }
+
+    private void OnPieceSelected(Piece piece)
+    {
+        _slayTimers.Clear();
+        _keyboardAimAngle = 0f;
+    }
+
+    private void OnPieceMoved(Piece piece, Vector2 from)
+    {
+        _movePiece = piece;
+        _moveStart = from;
+        _moveTarget = piece.Position;
+        _moveAnim.Start(0.5f, Easing.EaseOutQuad);
+        _trail.Clear();
+    }
+
+    private void OnPieceSlain(Piece piece)
+    {
+        _slayTimers[piece] = 0.35f;
+    }
+
+    private void OnBuffGained(Player player, BuffType buff)
+    {
+        string label = buff switch
+        {
+            BuffType.SpearmanMovement => "Spear+",
+            BuffType.TerritoryRadius => "Territory+",
+            BuffType.KingMovement => "King+",
+            _ => "Buff+"
+        };
+        ShowBanner($"{player.Name} gained {label}!", player.Color);
+    }
+
+    private void OnPlayerDefeated(Player player)
+    {
+        var winner = Array.Find(_players, p => p != player);
+        ShowBanner(winner != null ? $"{winner.Name} Wins!" : "Draw!", Color.Gold);
+    }
+
+    private void OnTurnStarted(Player player)
+    {
+        ShowBanner($"{player.Name} — Select", player.Color);
+    }
+
+    private void ShowBanner(string text, Color color)
+    {
+        _bannerText = text;
+        _bannerColor = color;
+        _bannerTimer = 1.5f;
     }
 
     protected override void Update(GameTime gameTime)
     {
-        if (GamePad.GetState(PlayerIndex.One).Buttons.Back == ButtonState.Pressed || Keyboard.GetState().IsKeyDown(Keys.Escape))
-            Exit();
+        float dt = (float)gameTime.ElapsedGameTime.TotalSeconds;
 
         MouseState mouse = Mouse.GetState();
         Vector2 mousePosition = new(mouse.X, mouse.Y);
+        KeyboardState keyboard = Keyboard.GetState();
 
-        switch (_moveState)
+        bool leftPressed = mouse.LeftButton == ButtonState.Pressed && _previousMouse.LeftButton == ButtonState.Released;
+        bool leftReleased = mouse.LeftButton == ButtonState.Released && _previousMouse.LeftButton == ButtonState.Pressed;
+        bool rightPressed = mouse.RightButton == ButtonState.Pressed && _previousMouse.RightButton == ButtonState.Released;
+        bool escapePressed = keyboard.IsKeyDown(Keys.Escape) && _previousKeyboard.IsKeyUp(Keys.Escape);
+
+        // Global quit / reset shortcuts.
+        if (keyboard.IsKeyDown(Keys.Escape) && _turn.Phase == TurnPhase.GameOver)
         {
-            case MoveState.Idle:
-                HandleIdle(mouse, mousePosition);
-                break;
-            case MoveState.Aiming:
-                HandleAiming(mouse, mousePosition, gameTime);
-                break;
-            case MoveState.Moving:
-                HandleMoving(gameTime);
-                break;
+            Exit();
         }
 
+        if (_turn.Phase == TurnPhase.GameOver)
+        {
+            if (keyboard.IsKeyDown(Keys.R) && _previousKeyboard.IsKeyUp(Keys.R))
+            {
+                ResetGame();
+            }
+        }
+        else
+        {
+            bool inputBlocked = _turn.Phase is TurnPhase.Resolving or TurnPhase.KingExecuting
+                                or TurnPhase.CommitBase or TurnPhase.CommitExtension;
+
+            if (!inputBlocked)
+            {
+                if (escapePressed || rightPressed)
+                {
+                    _turn.Cancel();
+                }
+
+                if (_turn.Phase == TurnPhase.Idle && leftPressed)
+                {
+                    Piece piece = HitTest(mousePosition);
+                    if (piece != null)
+                    {
+                        _turn.TrySelectPiece(piece);
+                    }
+                }
+
+                if (_turn.Phase is TurnPhase.AimBase or TurnPhase.AimExtension)
+                {
+                    UpdateAim(mousePosition, keyboard);
+
+                    if (leftReleased)
+                    {
+                        _turn.CommitAim();
+                    }
+                }
+            }
+        }
+
+        // Always update animation channel so it finishes even during blocked phases.
+        _moveAnim.Update(gameTime);
+        if (_movePiece != null)
+        {
+            _movePiece.Position = Vector2.Lerp(_moveStart, _moveTarget, _moveAnim.Value);
+
+            Vector2 previous = _trail.Count > 0 ? _trail[^1] : _moveStart;
+            if (Vector2.Distance(_movePiece.Position, previous) > 2f)
+            {
+                _trail.Add(_movePiece.Position);
+                if (_trail.Count > MaxTrailLength)
+                    _trail.RemoveAt(0);
+            }
+
+            if (_moveAnim.IsDone)
+            {
+                _movePiece.Position = _moveTarget;
+                _movePiece = null;
+                _trail.Clear();
+                _turn.EndResolve();
+            }
+        }
+
+        // Update slain shrink timers.
+        List<Piece> expired = new();
+        foreach (var kvp in _slayTimers)
+        {
+            _slayTimers[kvp.Key] = kvp.Value - dt;
+            if (_slayTimers[kvp.Key] <= 0f)
+                expired.Add(kvp.Key);
+        }
+        foreach (var piece in expired)
+            _slayTimers.Remove(piece);
+
+        if (_bannerTimer > 0f)
+            _bannerTimer -= dt;
+
+        _turn.Update(gameTime);
+
         _previousMouse = mouse;
+        _previousKeyboard = keyboard;
+
         base.Update(gameTime);
     }
 
-    private void HandleIdle(MouseState mouse, Vector2 mousePosition)
+    private void ResetGame()
     {
-        bool hovered = Vector2.Distance(mousePosition, _piece.Position) <= _piece.PieceRadius * 1.5f;
-
-        if (hovered && mouse.LeftButton == ButtonState.Pressed && _previousMouse.LeftButton == ButtonState.Released)
+        foreach (var player in _players)
         {
-            _piece.Selected = true;
-            _moveState = MoveState.Aiming;
-            _moveChannel.Reset();
-        }
-    }
-
-    private void HandleAiming(MouseState mouse, Vector2 mousePosition, GameTime gameTime)
-    {
-        Vector2 direction = mousePosition - _piece.Position;
-        float distance = Math.Min(direction.Length(), _piece.MovementRadius);
-
-        if (direction != Vector2.Zero)
-        {
-            direction.Normalize();
-            _aimTarget = _piece.Position + direction * distance;
-        }
-        else
-        {
-            _aimTarget = _piece.Position;
+            foreach (var piece in player.Pieces)
+            {
+                piece.IsSlain = false;
+                piece.Subjugated = false;
+                piece.SubjugatedBy = null;
+                piece.Selected = false;
+            }
         }
 
-        if (mouse.LeftButton == ButtonState.Released && _previousMouse.LeftButton == ButtonState.Pressed)
-        {
-            CommitMove();
-        }
-    }
-
-    private void CommitMove()
-    {
-        Vector2 direction = _aimTarget - _piece.Position;
-        float distance = Math.Min(direction.Length(), _piece.MovementRadius);
-        if (direction != Vector2.Zero)
-            direction.Normalize();
-        else
-            direction = Vector2.UnitX;
-
-        _moveStart = _piece.Position;
-        _moveTarget = _moveStart + direction * distance;
-
-        _moveTarget = ClampToBoard(_moveTarget);
-        _moveState = MoveState.Moving;
-        _moveChannel.Start(0.5f, Easing.EaseOutQuad);
-
-        Debug.WriteLine($"Move committed: from {_moveStart}, to {_moveTarget}, distance {distance:F1}");
-
+        _slayTimers.Clear();
         _trail.Clear();
+        _movePiece = null;
+        _turn.StartGame(_players, _board);
+        ShowBanner($"{_turn.ActivePlayer.Name} — Select", _turn.ActivePlayer.Color);
     }
 
-    private static float DistanceToSegment(Vector2 point, Vector2 a, Vector2 b)
+    private Piece HitTest(Vector2 point)
     {
-        Vector2 ab = b - a;
-        Vector2 ap = point - a;
-        float t = Vector2.Dot(ap, ab) / Vector2.Dot(ab, ab);
-        t = MathHelper.Clamp(t, 0f, 1f);
-        Vector2 closest = Vector2.Lerp(a, b, t);
-        return Vector2.Distance(point, closest);
-    }
+        Piece best = null;
+        float bestDistance = float.MaxValue;
 
-    private void HandleMoving(GameTime gameTime)
-    {
-        _moveChannel.Update(gameTime);
-
-        Vector2 previousPosition = _piece.Position;
-        _piece.Position = Vector2.Lerp(_moveStart, _moveTarget, _moveChannel.Value);
-
-        if (_piece.Position != previousPosition)
+        foreach (var player in _players)
         {
-            _trail.Add(_piece.Position);
-            if (_trail.Count > MaxTrailLength)
-                _trail.RemoveAt(0);
+            foreach (var piece in player.LivingPieces)
+            {
+                float distance = Vector2.Distance(point, piece.Position);
+                if (distance <= piece.PieceRadius * 1.5f && distance < bestDistance)
+                {
+                    best = piece;
+                    bestDistance = distance;
+                }
+            }
         }
 
-        if (_moveChannel.IsDone)
-        {
-            _piece.Position = _moveTarget;
-            _piece.Selected = false;
-            _moveState = MoveState.Idle;
-            _trail.Clear();
-            Debug.WriteLine($"Move completed at {_piece.Position}");
-        }
+        return best;
     }
 
-    private Vector2 ClampToBoard(Vector2 position)
+    private void UpdateAim(Vector2 mousePosition, KeyboardState keyboard)
     {
-        float x = MathHelper.Clamp(position.X, _piece.PieceRadius, GraphicsDevice.Viewport.Width - _piece.PieceRadius);
-        float y = MathHelper.Clamp(position.Y, _piece.PieceRadius, GraphicsDevice.Viewport.Height - _piece.PieceRadius);
-        return new Vector2(x, y);
+        if (_turn.SelectedPiece == null)
+            return;
+
+        Vector2 origin = _turn.Phase == TurnPhase.AimExtension
+            ? _board.ClampInside(_turn.SelectedPiece.Position + Vector2.UnitX * 0.001f, _turn.SelectedPiece.PieceRadius)
+            : _turn.SelectedPiece.Position;
+
+        Vector2 delta = mousePosition - origin;
+
+        // Keyboard nudge overrides the mouse angle when held.
+        bool usingKeyboard = false;
+        float aimDelta = 2f * (1f / 60f);
+        if (keyboard.IsKeyDown(Keys.Left) || keyboard.IsKeyDown(Keys.A))
+        {
+            _keyboardAimAngle -= aimDelta;
+            usingKeyboard = true;
+        }
+        else if (keyboard.IsKeyDown(Keys.Right) || keyboard.IsKeyDown(Keys.D))
+        {
+            _keyboardAimAngle += aimDelta;
+            usingKeyboard = true;
+        }
+
+        if (usingKeyboard)
+        {
+            float radius = _turn.Phase == TurnPhase.AimExtension
+                ? Piece.ExtensionRadius
+                : _turn.SelectedPiece.EffectiveMovementRadius(_turn.ActivePlayer);
+            mousePosition = origin + new Vector2(MathF.Cos(_keyboardAimAngle), MathF.Sin(_keyboardAimAngle)) * radius;
+        }
+        else if (delta != Vector2.Zero)
+        {
+            _keyboardAimAngle = MathF.Atan2(delta.Y, delta.X);
+        }
+
+        _turn.SetAim(mousePosition);
     }
 
     protected override void Draw(GameTime gameTime)
@@ -184,35 +351,15 @@ public class Game1 : Game
 
         DrawBoardBackground();
 
-        if (_piece.Selected)
+        if (_board != null)
         {
-            float breathing = AnimHelpers.Pulse((float)gameTime.TotalGameTime.TotalSeconds, 2.5f, _piece.MovementRadius - 6f, _piece.MovementRadius + 6f);
-            Color ringColor = _piece.OwnerColor * 0.7f;
-            Effects.DrawDashedRing(_spriteBatch, _pixel, _piece.Position, breathing, ringColor, 2f, 16f, (float)gameTime.TotalGameTime.TotalSeconds * 0.5f);
-
-            if (_moveState == MoveState.Aiming)
-            {
-                Vector2 lineStart = _piece.Position;
-                Vector2 lineEnd = _aimTarget;
-                float lineLength = Vector2.Distance(lineStart, lineEnd);
-                float alpha = lineLength > 0f ? MathHelper.Clamp(lineLength / _piece.MovementRadius, 0.2f, 1f) : 0.2f;
-
-                Effects.DrawLine(_spriteBatch, _pixel, lineStart, lineEnd, _piece.OwnerColor * (alpha * 0.8f), 2f);
-                Effects.DrawFilledCircle(_spriteBatch, _pixel, lineEnd, 5f, _piece.OwnerColor * (alpha * 0.6f));
-            }
-        }
-
-        if (_moveState == MoveState.Moving && _trail.Count > 0)
-        {
-            Effects.DrawTrail(_spriteBatch, _pixel, _trail, _piece.OwnerColor * 0.7f, _piece.PieceRadius);
-        }
-
-        Color pieceColor = _piece.Subjugated ? AnimHelpers.LerpColor(_piece.OwnerColor, Color.Gray, 0.55f) : _piece.OwnerColor;
-        Effects.DrawFilledCircle(_spriteBatch, _pixel, _piece.Position, _piece.PieceRadius, pieceColor);
-
-        if (_piece.Selected)
-        {
-            Effects.DrawCircle(_spriteBatch, _pixel, _piece.Position, _piece.PieceRadius + 3f, Color.White * 0.8f, 2f);
+            DrawTerritories();
+            DrawSelectionGuides(gameTime);
+            DrawTrail();
+            DrawPieces(gameTime);
+            DrawBuffPanel();
+            DrawBanner();
+            DrawGameOverOverlay();
         }
 
         _spriteBatch.End();
@@ -235,6 +382,181 @@ public class Game1 : Game
                 Color cellColor = (x + y) % 2 == 0 ? dark : light;
                 _spriteBatch.Draw(_pixel, new Rectangle(x * cellSize, y * cellSize, cellSize, cellSize), cellColor);
             }
+        }
+
+        if (_board != null)
+        {
+            Effects.DrawCircle(_spriteBatch, _pixel, _board.Bounds.Center.ToVector2(), _board.Bounds.Width / 2f, Color.White * 0.08f, 2f);
+        }
+    }
+
+    private void DrawTerritories()
+    {
+        foreach (var player in _players)
+        {
+            foreach (var piece in player.LivingPieces)
+            {
+                bool isSelected = _turn.SelectedPiece == piece;
+                float radius = piece.EffectiveTerritoryRadius(piece.Owner);
+                Color color = piece.Owner.Color;
+                float alpha = isSelected ? 0.22f : 0.12f;
+                Effects.DrawFilledCircle(_spriteBatch, _pixel, piece.Position, radius, color * alpha);
+            }
+        }
+    }
+
+    private void DrawSelectionGuides(GameTime gameTime)
+    {
+        Piece selected = _turn.SelectedPiece;
+        if (selected == null || selected.IsSlain)
+            return;
+
+        float time = (float)gameTime.TotalGameTime.TotalSeconds;
+        float breathing = AnimHelpers.Pulse(time, 2.5f, selected.EffectiveMovementRadius(_turn.ActivePlayer) - 6f, selected.EffectiveMovementRadius(_turn.ActivePlayer) + 6f);
+        Color ringColor = selected.Owner.Color * 0.8f;
+
+        Effects.DrawDashedRing(_spriteBatch, _pixel, selected.Position, breathing, ringColor, 2f, 24f, time * 0.5f);
+
+        if (_turn.Phase is TurnPhase.AimBase or TurnPhase.AimExtension)
+        {
+            Vector2 aimOrigin = selected.Position;
+            Vector2 aimTarget = _turn.AimBaseTarget;
+            float radius = selected.EffectiveMovementRadius(_turn.ActivePlayer);
+
+            if (_turn.Phase == TurnPhase.AimExtension)
+            {
+                aimOrigin = _board.ClampInside(selected.Position + (_turn.AimBaseTarget - selected.Position), selected.PieceRadius);
+                aimTarget = _turn.AimExtensionTarget;
+                radius = Piece.ExtensionRadius;
+
+                Effects.DrawDashedRing(_spriteBatch, _pixel, aimOrigin, radius, Color.Yellow * 0.7f, 2f, 24f, -time * 0.5f);
+            }
+
+            Vector2 lineStart = aimOrigin;
+            Vector2 lineEnd = aimTarget;
+            float lineLength = Vector2.Distance(lineStart, lineEnd);
+            float alpha = lineLength > 0f ? MathHelper.Clamp(lineLength / radius, 0.25f, 1f) : 0.25f;
+
+            Effects.DrawLine(_spriteBatch, _pixel, lineStart, lineEnd, selected.Owner.Color * (alpha * 0.8f), 2f);
+            Effects.DrawFilledCircle(_spriteBatch, _pixel, lineEnd, 5f, selected.Owner.Color * (alpha * 0.6f));
+        }
+
+        Effects.DrawCircle(_spriteBatch, _pixel, selected.Position, selected.PieceRadius + 3f, Color.White * 0.85f, 2f);
+    }
+
+    private void DrawTrail()
+    {
+        if (_movePiece == null || _trail.Count < 2)
+            return;
+
+        Effects.DrawTrail(_spriteBatch, _pixel, _trail, _movePiece.Owner.Color * 0.7f, _movePiece.PieceRadius);
+    }
+
+    private void DrawPieces(GameTime gameTime)
+    {
+        float time = (float)gameTime.TotalGameTime.TotalSeconds;
+
+        foreach (var player in _players)
+        {
+            foreach (var piece in player.LivingPieces)
+            {
+                Color baseColor = piece.Subjugated
+                    ? AnimHelpers.LerpColor(piece.Owner.Color, Color.Gray, 0.55f)
+                    : piece.Owner.Color;
+
+                float radius = piece.PieceRadius;
+                if (_slayTimers.TryGetValue(piece, out float remaining))
+                {
+                    float t = 1f - MathHelper.Clamp(remaining / 0.35f, 0f, 1f);
+                    radius = MathHelper.Lerp(piece.PieceRadius, 0f, t);
+                    baseColor = AnimHelpers.LerpColor(baseColor, Color.DarkGray, t);
+                }
+
+                Effects.DrawFilledCircle(_spriteBatch, _pixel, piece.Position, radius, baseColor);
+
+                if (piece.Type == PieceType.King)
+                {
+                    Effects.DrawCircle(_spriteBatch, _pixel, piece.Position, radius * 0.55f, Color.White * 0.5f, 2f);
+                }
+
+                if (piece.Subjugated)
+                {
+                    Effects.DrawLine(_spriteBatch, _pixel, piece.Position - Vector2.One * radius, piece.Position + Vector2.One * radius, Color.Gray * 0.8f, 2f);
+                    Effects.DrawLine(_spriteBatch, _pixel, piece.Position + new Vector2(radius, -radius), piece.Position + new Vector2(-radius, radius), Color.Gray * 0.8f, 2f);
+                }
+            }
+        }
+    }
+
+    private void DrawBuffPanel()
+    {
+        int x = 12;
+        int y = GraphicsDevice.Viewport.Height - 90;
+        int width = 160;
+        int height = 38;
+
+        foreach (var player in _players)
+        {
+            Rectangle bg = new Rectangle(x, y, width, height);
+            _spriteBatch.Draw(_pixel, bg, player.Color * 0.25f);
+            Effects.DrawCircle(_spriteBatch, _pixel, new Vector2(bg.X + 6, bg.Y + 6), 4f, player.Color, 2f);
+
+            string spear = player.HasSpearmanMovementBuff ? "Spear+" : "Spear";
+            string territory = player.HasTerritoryRadiusBuff ? "Terr+" : "Terr";
+            string king = player.HasKingMovementBuff ? "King+" : "King";
+
+            Color textColor = player.Color;
+            DrawTinyText($"{player.Name}", new Vector2(bg.X + 16, bg.Y + 4), textColor);
+            DrawTinyText($"{spear}  {territory}  {king}", new Vector2(bg.X + 16, bg.Y + 20), Color.LightGray);
+
+            y += height + 6;
+        }
+    }
+
+    private void DrawBanner()
+    {
+        if (_bannerTimer <= 0f)
+            return;
+
+        float alpha = MathHelper.Clamp(_bannerTimer, 0f, 1f);
+        int width = 320;
+        int height = 40;
+        int x = (GraphicsDevice.Viewport.Width - width) / 2;
+        int y = 16;
+
+        _spriteBatch.Draw(_pixel, new Rectangle(x, y, width, height), Color.Black * (0.5f * alpha));
+        Effects.DrawCircle(_spriteBatch, _pixel, new Vector2(x + 20, y + height / 2f), 8f, _bannerColor * alpha, 2f);
+        DrawTinyText(_bannerText, new Vector2(x + 36, y + 13), _bannerColor * alpha);
+    }
+
+    private void DrawGameOverOverlay()
+    {
+        if (_turn.Phase != TurnPhase.GameOver || _turn.Winner == null)
+            return;
+
+        _spriteBatch.Draw(_pixel, new Rectangle(0, 0, GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height), Color.Black * 0.55f);
+
+        string message = $"{_turn.Winner.Name} Wins!";
+        Vector2 size = MeasureTinyText(message);
+        Vector2 pos = new Vector2((GraphicsDevice.Viewport.Width - size.X) / 2f, (GraphicsDevice.Viewport.Height - size.Y) / 2f - 20);
+        DrawTinyText(message, pos, _turn.Winner.Color);
+
+        string hint = "R = Rematch   Esc = Quit";
+        Vector2 hintSize = MeasureTinyText(hint);
+        DrawTinyText(hint, new Vector2((GraphicsDevice.Viewport.Width - hintSize.X) / 2f, pos.Y + 28), Color.LightGray);
+    }
+
+    // Very small text approximation using 1x1 pixel blocks. No SpriteFont asset required.
+    private Vector2 MeasureTinyText(string text)
+    {
+        return new Vector2(text.Length * 6, 10);
+    }
+
+    private void DrawTinyText(string text, Vector2 position, Color color)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            _spriteBatch.Draw(_pixel, new Rectangle((int)(position.X + i * 6), (int)position.Y, 5, 9), color);
         }
     }
 }

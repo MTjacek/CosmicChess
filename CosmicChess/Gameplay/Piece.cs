@@ -19,6 +19,7 @@ public class Piece
     public Color OwnerColor { get; set; }
     public float MovementRadius { get; set; }
     public float PieceRadius { get; set; } = 12f;
+    public const float DefaultPieceRadius = 12f;
     public bool Selected { get; set; }
     public bool Subjugated { get; set; }
 
