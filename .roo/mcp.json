@@ -1,0 +1,35 @@
+{
+	"mcpServers": {
+		"github.com/zcaceres/fetch-mcp": {
+			"command": "npx",
+			"args": [
+				"mcp-fetch-server"
+			],
+			"disabled": false,
+			"autoApprove": [],
+			"alwaysAllow": [
+				"fetch_markdown"
+			]
+		},
+		"github.com/upstash/context7-mcp": {
+			"command": "node",
+			"args": [
+				"C:\\Users\\Oconn\\OneDrive\\Documents\\Cline\\MCP\\context7-mcp\\node_modules\\@upstash\\context7-mcp\\dist\\index.js"
+			],
+			"env": {
+				"CONTEXT7_API_KEY": ""
+			},
+			"disabled": false,
+			"autoApprove": []
+		},
+		"github.com/masondelan/selvedge": {
+			"command": "C:\\Users\\Oconn\\AppData\\Roaming\\Python\\Python314\\Scripts\\selvedge-server.exe",
+			"args": [],
+			"disabled": false,
+			"autoApprove": [],
+			"alwaysAllow": [
+				"history"
+			]
+		}
+	}
+}
