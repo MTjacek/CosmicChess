@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using CosmicChess.Animation;
 using CosmicChess.Gameplay;
+using FontStashSharp;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -14,6 +16,7 @@ public class Game1 : Game
     private GraphicsDeviceManager _graphics;
     private SpriteBatch _spriteBatch;
     private Texture2D _pixel;
+    private FontSystem _fontSystem;
 
     // Game model
     private Board _board;
@@ -63,6 +66,10 @@ public class Game1 : Game
 
         _pixel = new Texture2D(GraphicsDevice, 1, 1);
         _pixel.SetData(new[] { Color.White });
+
+        string fontPath = Path.Combine(AppContext.BaseDirectory, "Content", "Fonts", "times.ttf");
+        _fontSystem = new FontSystem();
+        _fontSystem.AddFont(File.ReadAllBytes(fontPath));
 
         int margin = (int)(Piece.DefaultPieceRadius * 2);
         _board = new Board(
@@ -495,6 +502,9 @@ public class Game1 : Game
         int width = 160;
         int height = 38;
 
+        SpriteFontBase nameFont = _fontSystem.GetFont(16);
+        SpriteFontBase buffFont = _fontSystem.GetFont(14);
+
         foreach (var player in _players)
         {
             Rectangle bg = new Rectangle(x, y, width, height);
@@ -506,8 +516,8 @@ public class Game1 : Game
             string king = player.HasKingMovementBuff ? "King+" : "King";
 
             Color textColor = player.Color;
-            DrawTinyText($"{player.Name}", new Vector2(bg.X + 16, bg.Y + 4), textColor);
-            DrawTinyText($"{spear}  {territory}  {king}", new Vector2(bg.X + 16, bg.Y + 20), Color.LightGray);
+            _spriteBatch.DrawString(nameFont, player.Name, new Vector2(bg.X + 16, bg.Y + 2), textColor);
+            _spriteBatch.DrawString(buffFont, $"{spear}  {territory}  {king}", new Vector2(bg.X + 16, bg.Y + 20), Color.LightGray);
 
             y += height + 6;
         }
@@ -526,7 +536,11 @@ public class Game1 : Game
 
         _spriteBatch.Draw(_pixel, new Rectangle(x, y, width, height), Color.Black * (0.5f * alpha));
         Effects.DrawCircle(_spriteBatch, _pixel, new Vector2(x + 20, y + height / 2f), 8f, _bannerColor * alpha, 2f);
-        DrawTinyText(_bannerText, new Vector2(x + 36, y + 13), _bannerColor * alpha);
+
+        SpriteFontBase font = _fontSystem.GetFont(20);
+        Vector2 textSize = font.MeasureString(_bannerText);
+        Vector2 textPos = new Vector2(x + 36, y + (height - textSize.Y) / 2f);
+        _spriteBatch.DrawString(font, _bannerText, textPos, _bannerColor * alpha);
     }
 
     private void DrawGameOverOverlay()
@@ -536,27 +550,22 @@ public class Game1 : Game
 
         _spriteBatch.Draw(_pixel, new Rectangle(0, 0, GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height), Color.Black * 0.55f);
 
+        SpriteFontBase titleFont = _fontSystem.GetFont(28);
+        SpriteFontBase hintFont = _fontSystem.GetFont(16);
+
         string message = $"{_turn.Winner.Name} Wins!";
-        Vector2 size = MeasureTinyText(message);
+        Vector2 size = titleFont.MeasureString(message);
         Vector2 pos = new Vector2((GraphicsDevice.Viewport.Width - size.X) / 2f, (GraphicsDevice.Viewport.Height - size.Y) / 2f - 20);
-        DrawTinyText(message, pos, _turn.Winner.Color);
+        _spriteBatch.DrawString(titleFont, message, pos, _turn.Winner.Color);
 
         string hint = "R = Rematch   Esc = Quit";
-        Vector2 hintSize = MeasureTinyText(hint);
-        DrawTinyText(hint, new Vector2((GraphicsDevice.Viewport.Width - hintSize.X) / 2f, pos.Y + 28), Color.LightGray);
+        Vector2 hintSize = hintFont.MeasureString(hint);
+        _spriteBatch.DrawString(hintFont, hint, new Vector2((GraphicsDevice.Viewport.Width - hintSize.X) / 2f, pos.Y + size.Y + 12), Color.LightGray);
     }
 
-    // Very small text approximation using 1x1 pixel blocks. No SpriteFont asset required.
-    private Vector2 MeasureTinyText(string text)
+    protected override void UnloadContent()
     {
-        return new Vector2(text.Length * 6, 10);
-    }
-
-    private void DrawTinyText(string text, Vector2 position, Color color)
-    {
-        for (int i = 0; i < text.Length; i++)
-        {
-            _spriteBatch.Draw(_pixel, new Rectangle((int)(position.X + i * 6), (int)position.Y, 5, 9), color);
-        }
+        _fontSystem?.Dispose();
+        base.UnloadContent();
     }
 }

@@ -34,3 +34,10 @@ c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\obj\Debug\net9.0\re
 c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\obj\Debug\net9.0\CosmicChess.pdb
 c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\obj\Debug\net9.0\CosmicChess.genruntimeconfig.cache
 c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\obj\Debug\net9.0\ref\CosmicChess.dll
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\bin\Debug\net9.0\Content\Fonts\times.ttf
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\bin\Debug\net9.0\Cyotek.Drawing.BitmapFont.dll
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\bin\Debug\net9.0\FontStashSharp.Base.dll
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\bin\Debug\net9.0\FontStashSharp.MonoGame.dll
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\bin\Debug\net9.0\FontStashSharp.Rasterizers.StbTrueTypeSharp.dll
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\bin\Debug\net9.0\StbImageSharp.dll
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\bin\Debug\net9.0\StbTrueTypeSharp.dll

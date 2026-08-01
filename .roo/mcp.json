@@ -20,7 +20,10 @@
 				"CONTEXT7_API_KEY": ""
 			},
 			"disabled": false,
-			"autoApprove": []
+			"autoApprove": [],
+			"alwaysAllow": [
+				"query-docs"
+			]
 		},
 		"github.com/masondelan/selvedge": {
 			"command": "C:\\Users\\Oconn\\AppData\\Roaming\\Python\\Python314\\Scripts\\selvedge-server.exe",
