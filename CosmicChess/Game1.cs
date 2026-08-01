@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using CosmicChess.Animation;
 using CosmicChess.Gameplay;
+using CosmicChess.UI;
 using FontStashSharp;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -16,7 +17,8 @@ public class Game1 : Game
     private GraphicsDeviceManager _graphics;
     private SpriteBatch _spriteBatch;
     private Texture2D _pixel;
-    private FontSystem _fontSystem;
+    private FontSystemManager _fontSystemManager;
+    private SpriteFontBase _uiFont;
 
     // Game model
     private Board _board;
@@ -57,6 +59,9 @@ public class Game1 : Game
         _graphics.PreferredBackBufferHeight = 768;
         _graphics.ApplyChanges();
 
+        _fontSystemManager = new FontSystemManager();
+        _fontSystemManager.Initialize(GraphicsDevice);
+
         base.Initialize();
     }
 
@@ -67,9 +72,7 @@ public class Game1 : Game
         _pixel = new Texture2D(GraphicsDevice, 1, 1);
         _pixel.SetData(new[] { Color.White });
 
-        string fontPath = Path.Combine(AppContext.BaseDirectory, "Content", "Fonts", "times.ttf");
-        _fontSystem = new FontSystem();
-        _fontSystem.AddFont(File.ReadAllBytes(fontPath));
+        _uiFont = _fontSystemManager.GetFont(24);
 
         int margin = (int)(Piece.DefaultPieceRadius * 2);
         _board = new Board(
@@ -354,7 +357,7 @@ public class Game1 : Game
     {
         GraphicsDevice.Clear(new Color(14, 18, 28));
 
-        _spriteBatch.Begin(blendState: BlendState.AlphaBlend);
+        _spriteBatch.Begin(blendState: BlendState.AlphaBlend, samplerState: SamplerState.PointClamp);
 
         DrawBoardBackground();
 
@@ -502,8 +505,8 @@ public class Game1 : Game
         int width = 160;
         int height = 38;
 
-        SpriteFontBase nameFont = _fontSystem.GetFont(16);
-        SpriteFontBase buffFont = _fontSystem.GetFont(14);
+        SpriteFontBase nameFont = _fontSystemManager.GetFont(16);
+        SpriteFontBase buffFont = _fontSystemManager.GetFont(14);
 
         foreach (var player in _players)
         {
@@ -537,7 +540,7 @@ public class Game1 : Game
         _spriteBatch.Draw(_pixel, new Rectangle(x, y, width, height), Color.Black * (0.5f * alpha));
         Effects.DrawCircle(_spriteBatch, _pixel, new Vector2(x + 20, y + height / 2f), 8f, _bannerColor * alpha, 2f);
 
-        SpriteFontBase font = _fontSystem.GetFont(20);
+        SpriteFontBase font = _fontSystemManager.GetFont(20);
         Vector2 textSize = font.MeasureString(_bannerText);
         Vector2 textPos = new Vector2(x + 36, y + (height - textSize.Y) / 2f);
         _spriteBatch.DrawString(font, _bannerText, textPos, _bannerColor * alpha);
@@ -550,8 +553,8 @@ public class Game1 : Game
 
         _spriteBatch.Draw(_pixel, new Rectangle(0, 0, GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height), Color.Black * 0.55f);
 
-        SpriteFontBase titleFont = _fontSystem.GetFont(28);
-        SpriteFontBase hintFont = _fontSystem.GetFont(16);
+        SpriteFontBase titleFont = _fontSystemManager.GetFont(28);
+        SpriteFontBase hintFont = _fontSystemManager.GetFont(16);
 
         string message = $"{_turn.Winner.Name} Wins!";
         Vector2 size = titleFont.MeasureString(message);
@@ -565,7 +568,7 @@ public class Game1 : Game
 
     protected override void UnloadContent()
     {
-        _fontSystem?.Dispose();
+        _fontSystemManager?.Dispose();
         base.UnloadContent();
     }
 }
