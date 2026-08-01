@@ -265,8 +265,7 @@ public class TurnController
         if (SelectedPiece == null || !SelectedPiece.IsKing)
             return;
 
-        var opponents = _players.Where(p => p != ActivePlayer).ToList();
-        var targets = opponents.SelectMany(p => p.LivingPieces).Where(p => p.Subjugated).ToList();
+        var targets = AllLivingPieces().Where(p => p.Subjugated).ToList();
 
         foreach (var target in targets)
         {
