@@ -63,6 +63,8 @@ public class Player
 
     public bool IsDefeated => King.IsSlain;
 
+    public bool HasMovablePieces => LivingPieces.Any(p => p.CanMove);
+
     public void AddPiece(Piece piece)
     {
         if (!_pieces.Contains(piece))

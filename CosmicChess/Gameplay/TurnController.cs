@@ -330,6 +330,16 @@ public class TurnController
         _activePlayerIndex = (_activePlayerIndex + 1) % _players.Count;
         ActivePlayer = _players[_activePlayerIndex];
         TurnStarted?.Invoke(ActivePlayer);
+
+        if (ActivePlayer != null && !ActivePlayer.HasMovablePieces)
+        {
+            var winner = _players.FirstOrDefault(p => p != ActivePlayer);
+            Winner = winner;
+            PlayerDefeated?.Invoke(ActivePlayer);
+            SetPhase(TurnPhase.GameOver);
+            return;
+        }
+
         SetPhase(TurnPhase.Idle);
     }
 
