@@ -254,6 +254,17 @@ public class TurnController
             float distance = Vector2.Distance(_mover.Position, enemy.Position);
             if (distance <= moverRadius)
             {
+                // If the enemy was subjugating other pieces, those pieces are freed
+                // because their controller has now been subjugated itself.
+                foreach (var victim in living)
+                {
+                    if (victim.SubjugatedBy == enemy)
+                    {
+                        victim.Subjugated = false;
+                        victim.SubjugatedBy = null;
+                    }
+                }
+
                 enemy.Subjugated = true;
                 enemy.SubjugatedBy = _mover;
             }
