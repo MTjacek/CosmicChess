@@ -10,6 +10,10 @@ Use Context7 only after you've determined that:
 
 Treat Context7 as an expensive operation.
 
+do not create additional program files or solutions for testing
+
+After a code change, use the selvedge MCP server to log the changes
+
 Whenever you modify files or implement a feature, automatically run:
 1. `git add .`
 2. `git commit -m "<concise description of changes made>"`

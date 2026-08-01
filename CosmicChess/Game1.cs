@@ -425,7 +425,7 @@ public class Game1 : Game
 
             if (_turn.Phase == TurnPhase.AimExtension)
             {
-                aimOrigin = _board.ClampInside(selected.Position + (_turn.AimBaseTarget - selected.Position), selected.PieceRadius);
+                aimOrigin = _turn.AimBaseTarget;
                 aimTarget = _turn.AimExtensionTarget;
                 radius = Piece.ExtensionRadius;
 

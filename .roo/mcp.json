@@ -28,7 +28,8 @@
 			"disabled": false,
 			"autoApprove": [],
 			"alwaysAllow": [
-				"history"
+				"history",
+				"stale_decisions"
 			]
 		}
 	}

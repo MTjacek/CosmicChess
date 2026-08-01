@@ -32,6 +32,7 @@ public class TurnController
     private Vector2 _aimRawTarget;
     private Vector2 _baseTarget;
     private Vector2 _committedPosition;
+    private Vector2 _lastAimDirection = Vector2.UnitX;
 
     public void StartGame(Player[] players, Board board)
     {
@@ -43,6 +44,7 @@ public class TurnController
         SelectedPiece = null;
         _mover = null;
         Winner = null;
+        _lastAimDirection = Vector2.UnitX;
         SetPhase(TurnPhase.Idle);
     }
 
@@ -61,12 +63,50 @@ public class TurnController
         SelectedPiece.Selected = true;
         PieceSelected?.Invoke(piece);
         SetPhase(TurnPhase.AimBase);
+
+        // Seed a default aim direction toward the opponent so the piece always has a valid step.
+        _lastAimDirection = ActivePlayer?.Id == 1 ? Vector2.UnitY : -Vector2.UnitY;
+        ComputeAimTargets();
         return true;
     }
 
     public void SetAim(Vector2 target)
     {
         _aimRawTarget = target;
+        ComputeAimTargets();
+    }
+
+    private void ComputeAimTargets()
+    {
+        if (SelectedPiece == null)
+            return;
+
+        if (Phase == TurnPhase.AimBase)
+        {
+            var origin = SelectedPiece.Position;
+            var direction = _aimRawTarget - origin;
+            if (direction.LengthSquared() > 0f)
+            {
+                _lastAimDirection = Vector2.Normalize(direction);
+            }
+
+            float radius = SelectedPiece.EffectiveMovementRadius(ActivePlayer);
+            _baseTarget = origin + _lastAimDirection * radius;
+            _baseTarget = Board.ClampInside(_baseTarget, SelectedPiece.PieceRadius);
+            _committedPosition = _baseTarget;
+        }
+        else if (Phase == TurnPhase.AimExtension)
+        {
+            var direction = _aimRawTarget - _baseTarget;
+            if (direction.LengthSquared() > 0f)
+            {
+                _lastAimDirection = Vector2.Normalize(direction);
+            }
+
+            float extensionRadius = Piece.ExtensionRadius;
+            _committedPosition = _baseTarget + _lastAimDirection * extensionRadius;
+            _committedPosition = Board.ClampInside(_committedPosition, SelectedPiece.PieceRadius);
+        }
     }
 
     public void CommitAim()
@@ -74,24 +114,10 @@ public class TurnController
         if (SelectedPiece == null || Phase == TurnPhase.GameOver)
             return;
 
+        ComputeAimTargets();
+
         if (Phase == TurnPhase.AimBase)
         {
-            var origin = SelectedPiece.Position;
-            var direction = _aimRawTarget - origin;
-            float radius = SelectedPiece.EffectiveMovementRadius(ActivePlayer);
-            if (direction.LengthSquared() > radius * radius)
-            {
-                direction.Normalize();
-                _baseTarget = origin + direction * radius;
-            }
-            else
-            {
-                _baseTarget = _aimRawTarget;
-            }
-
-            _baseTarget = Board.ClampInside(_baseTarget, SelectedPiece.PieceRadius);
-            _committedPosition = _baseTarget;
-
             bool hasExtension = SelectedPiece.IsKing
                 ? ActivePlayer.HasKingMovementBuff
                 : SelectedPiece.IsSpearman && ActivePlayer.HasSpearmanMovementBuff;
@@ -108,19 +134,6 @@ public class TurnController
         }
         else if (Phase == TurnPhase.AimExtension)
         {
-            var direction = _aimRawTarget - _baseTarget;
-            float extensionRadius = Piece.ExtensionRadius;
-            if (direction.LengthSquared() > extensionRadius * extensionRadius)
-            {
-                direction.Normalize();
-                _committedPosition = _baseTarget + direction * extensionRadius;
-            }
-            else
-            {
-                _committedPosition = _aimRawTarget;
-            }
-
-            _committedPosition = Board.ClampInside(_committedPosition, SelectedPiece.PieceRadius);
             ApplyMove(_committedPosition);
             SetPhase(TurnPhase.CommitExtension);
         }
