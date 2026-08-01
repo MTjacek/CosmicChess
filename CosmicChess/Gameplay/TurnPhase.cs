@@ -9,6 +9,5 @@ public enum TurnPhase
     AimExtension,
     CommitExtension,
     Resolving,
-    KingExecuting,
     GameOver
 }

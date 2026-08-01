@@ -199,7 +199,7 @@ public class Game1 : Game
         }
         else
         {
-            bool inputBlocked = _turn.Phase is TurnPhase.Resolving or TurnPhase.KingExecuting
+            bool inputBlocked = _turn.Phase is TurnPhase.Resolving
                                 or TurnPhase.CommitBase or TurnPhase.CommitExtension;
 
             if (!inputBlocked)

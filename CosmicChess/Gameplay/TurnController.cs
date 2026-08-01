@@ -171,18 +171,6 @@ public class TurnController
         if (Phase == TurnPhase.Resolving)
         {
             ResolveSubjugation();
-            if (SelectedPiece != null && SelectedPiece.IsKing)
-            {
-                SetPhase(TurnPhase.KingExecuting);
-            }
-            else
-            {
-                FinishTurn();
-            }
-        }
-        else if (Phase == TurnPhase.KingExecuting)
-        {
-            ExecuteKingSlaying();
             CheckWinCondition();
             if (Phase != TurnPhase.GameOver)
                 FinishTurn();
@@ -205,8 +193,17 @@ public class TurnController
         if (SelectedPiece == null)
             return;
 
-        var from = SelectedPiece.Position;
         _mover = SelectedPiece;
+
+        // Kings execute slaying at the beginning of their movement, before
+        // changing position. This means a piece subjugated by this move is
+        // not killed until the king moves again on a later turn.
+        if (_mover.IsKing)
+        {
+            ExecuteKingSlaying();
+        }
+
+        var from = SelectedPiece.Position;
         SelectedPiece.Position = target;
         SelectedPiece.Selected = false;
         PieceMoved?.Invoke(SelectedPiece, from);
@@ -275,7 +272,7 @@ public class TurnController
 
     private void ExecuteKingSlaying()
     {
-        if (SelectedPiece == null || !SelectedPiece.IsKing)
+        if (_mover == null || !_mover.IsKing)
             return;
 
         var targets = AllLivingPieces().Where(p => p.Subjugated).ToList();
