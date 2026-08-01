@@ -34,13 +34,15 @@ public class TurnController
     private Vector2 _committedPosition;
     private Vector2 _lastAimDirection = Vector2.UnitX;
 
-    public void StartGame(Player[] players, Board board)
+    public void StartGame(Player[] players, Board board, int startingPlayerIndex = 0)
     {
         _players.Clear();
         _players.AddRange(players);
         Board = board;
-        _activePlayerIndex = 0;
-        ActivePlayer = _players.Count > 0 ? _players[0] : null;
+        _activePlayerIndex = startingPlayerIndex < 0 || startingPlayerIndex >= _players.Count
+            ? 0
+            : startingPlayerIndex;
+        ActivePlayer = _players.Count > 0 ? _players[_activePlayerIndex] : null;
         SelectedPiece = null;
         _mover = null;
         Winner = null;

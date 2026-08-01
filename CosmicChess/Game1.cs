@@ -40,6 +40,9 @@ public class Game1 : Game
     private readonly Dictionary<Piece, float> _slayTimers = new();
     private readonly Random _rand = new();
 
+    // Rematch state
+    private int _rematchCount;
+
     // Input
     private MouseState _previousMouse;
     private KeyboardState _previousKeyboard;
@@ -89,7 +92,7 @@ public class Game1 : Game
         _players = [player0, player1];
 
         _turn = new TurnController();
-        _turn.StartGame(_players, _board);
+        _turn.StartGame(_players, _board, 0);
 
         _turn.PieceSelected += OnPieceSelected;
         _turn.PieceMoved += OnPieceMoved;
@@ -276,19 +279,26 @@ public class Game1 : Game
     {
         foreach (var player in _players)
         {
+            player.ClearBuffs();
+
             foreach (var piece in player.Pieces)
             {
+                piece.Position = piece.StartPosition;
                 piece.IsSlain = false;
                 piece.Subjugated = false;
                 piece.SubjugatedBy = null;
                 piece.Selected = false;
+                piece.MoveState = MoveState.Idle;
             }
         }
+
+        _rematchCount++;
+        int startingIndex = _rematchCount % _players.Length;
 
         _slayTimers.Clear();
         _trail.Clear();
         _movePiece = null;
-        _turn.StartGame(_players, _board);
+        _turn.StartGame(_players, _board, startingIndex);
         ShowBanner($"{_turn.ActivePlayer.Name} — Select", _turn.ActivePlayer.Color);
     }
 

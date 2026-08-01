@@ -48,6 +48,13 @@ public class Player
         }
     }
 
+    public void ClearBuffs()
+    {
+        HasSpearmanMovementBuff = false;
+        HasTerritoryRadiusBuff = false;
+        HasKingMovementBuff = false;
+    }
+
     public Piece King => _pieces.FirstOrDefault(p => p.Type == PieceType.King && !p.IsSlain)
                          ?? _pieces.First(p => p.Type == PieceType.King);
 

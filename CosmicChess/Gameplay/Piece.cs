@@ -16,6 +16,7 @@ public class Piece
     public const float TerritoryMultiplier = 1.4f;
 
     public Vector2 Position { get; set; }
+    public Vector2 StartPosition { get; set; }
     public Color OwnerColor { get; set; }
     public float MovementRadius { get; set; }
     public float PieceRadius { get; set; } = 12f;
@@ -52,6 +53,7 @@ public class Piece
         OwnerColor = owner?.Color ?? Color.White;
         Type = type;
         Position = position;
+        StartPosition = position;
 
         MovementRadius = IsKing ? KingBaseMovementRadius : SpearmanBaseMovementRadius;
         TerritoryRadius = IsKing ? KingTerritoryRadius : SpearmanTerritoryRadius;
