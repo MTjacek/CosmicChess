@@ -1,6 +1,7 @@
 # rules
 
 When the user says "/grill-me" or asks to "grill me on this plan", refer to GrillMe.md
+when the user says "/remedy" refer to the remedy.md skill
 
 Use Context7 only after you've determined that:
 - your internal knowledge is insufficient,

@@ -9,6 +9,7 @@ public class TurnController
 {
     private readonly List<Player> _players = new();
     private int _activePlayerIndex;
+    private Piece _mover;
 
     public Player ActivePlayer { get; private set; }
     public Piece SelectedPiece { get; private set; }
@@ -40,6 +41,7 @@ public class TurnController
         _activePlayerIndex = 0;
         ActivePlayer = _players.Count > 0 ? _players[0] : null;
         SelectedPiece = null;
+        _mover = null;
         Winner = null;
         SetPhase(TurnPhase.Idle);
     }
@@ -189,6 +191,7 @@ public class TurnController
             return;
 
         var from = SelectedPiece.Position;
+        _mover = SelectedPiece;
         SelectedPiece.Position = target;
         SelectedPiece.Selected = false;
         PieceMoved?.Invoke(SelectedPiece, from);
@@ -196,48 +199,52 @@ public class TurnController
 
     private void ResolveSubjugation()
     {
-        foreach (var piece in AllLivingPieces())
-        {
-            piece.Subjugated = false;
-            piece.SubjugatedBy = null;
-        }
-
         var living = AllLivingPieces().ToList();
-        foreach (var a in living)
-        {
-            foreach (var b in living)
-            {
-                if (a == b)
-                    continue;
-                if (a.OwnerId == b.OwnerId)
-                    continue;
-                if (b.IsSlain)
-                    continue;
 
-                float territoryA = a.EffectiveTerritoryRadius(a.Owner);
-                float distance = Vector2.Distance(a.Position, b.Position);
-                if (distance <= territoryA)
-                {
-                    b.Subjugated = true;
-                    b.SubjugatedBy = a;
-                }
+        // Validate existing subjugations: keep only while the victim stays within
+        // its specific subjugator's territory and that subjugator is still alive.
+        foreach (var p in living)
+        {
+            var subjugator = p.SubjugatedBy;
+            if (subjugator == null)
+                continue;
+
+            if (subjugator.IsSlain || !living.Contains(subjugator))
+            {
+                p.Subjugated = false;
+                p.SubjugatedBy = null;
+                continue;
+            }
+
+            float radius = subjugator.EffectiveTerritoryRadius(subjugator.Owner);
+            if (Vector2.Distance(p.Position, subjugator.Position) > radius)
+            {
+                p.Subjugated = false;
+                p.SubjugatedBy = null;
             }
         }
 
-        bool changed;
-        do
+        // New subjugation is one-way and driven only by the piece that moved this turn.
+        if (_mover == null || _mover.IsSlain || !living.Contains(_mover))
+            return;
+
+        float moverRadius = _mover.EffectiveTerritoryRadius(_mover.Owner);
+        foreach (var enemy in living)
         {
-            changed = false;
-            foreach (var subjugator in living.Where(p => p.SubjugatedBy != null && p.SubjugatedBy.Subjugated))
+            if (enemy == _mover)
+                continue;
+            if (enemy.OwnerId == _mover.OwnerId)
+                continue;
+            if (enemy.IsSlain)
+                continue;
+
+            float distance = Vector2.Distance(_mover.Position, enemy.Position);
+            if (distance <= moverRadius)
             {
-                if (subjugator.SubjugatedBy != null && subjugator.SubjugatedBy.Subjugated)
-                {
-                    subjugator.Subjugated = false;
-                    subjugator.SubjugatedBy = null;
-                    changed = true;
-                }
+                enemy.Subjugated = true;
+                enemy.SubjugatedBy = _mover;
             }
-        } while (changed);
+        }
     }
 
     private void ExecuteKingSlaying()
@@ -282,6 +289,7 @@ public class TurnController
     private void FinishTurn()
     {
         SelectedPiece = null;
+        _mover = null;
         _activePlayerIndex = (_activePlayerIndex + 1) % _players.Count;
         ActivePlayer = _players[_activePlayerIndex];
         TurnStarted?.Invoke(ActivePlayer);
