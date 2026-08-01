@@ -288,10 +288,22 @@ public class TurnController
             if (target.IsSpearman)
             {
                 var buff = BuffFromSpearmanType(target.Type);
-                ActivePlayer.AddBuff(buff);
-                BuffGained?.Invoke(ActivePlayer, buff);
+                var beneficiary = GetOpposingPlayer(target.Owner);
+                if (beneficiary != null && buff != BuffType.None)
+                {
+                    beneficiary.AddBuff(buff);
+                    BuffGained?.Invoke(beneficiary, buff);
+                }
             }
         }
+    }
+
+    private Player GetOpposingPlayer(Player victim)
+    {
+        if (victim == null)
+            return null;
+
+        return _players.FirstOrDefault(p => p != victim);
     }
 
     private void CheckWinCondition()
