@@ -143,18 +143,15 @@ public class TurnController
 
     public void Cancel()
     {
-        if (Phase == TurnPhase.AimBase)
+        if (Phase == TurnPhase.AimBase || Phase == TurnPhase.AimExtension)
         {
             if (SelectedPiece != null)
                 SelectedPiece.Selected = false;
             SelectedPiece = null;
+            _committedPosition = Vector2.Zero;
+            _baseTarget = Vector2.Zero;
+            _aimRawTarget = Vector2.Zero;
             SetPhase(TurnPhase.Idle);
-        }
-        else if (Phase == TurnPhase.AimExtension)
-        {
-            _committedPosition = _baseTarget;
-            ApplyMove(_committedPosition);
-            SetPhase(TurnPhase.CommitBase);
         }
     }
 
