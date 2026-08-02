@@ -432,16 +432,15 @@ public class Game1 : Game
             return;
 
         float time = (float)gameTime.TotalGameTime.TotalSeconds;
-        float breathing = AnimHelpers.Pulse(time, 2.5f, selected.EffectiveMovementRadius(_turn.ActivePlayer) - 6f, selected.EffectiveMovementRadius(_turn.ActivePlayer) + 6f);
+        float radius = selected.EffectiveMovementRadius(_turn.ActivePlayer);
         Color ringColor = selected.Owner.Color * 0.8f;
 
-        Effects.DrawDashedRing(_spriteBatch, _pixel, selected.Position, breathing, ringColor, 2f, 24f, time * 0.5f);
+        Effects.DrawDashedRing(_spriteBatch, _pixel, selected.Position, radius, ringColor, 2f, 24f, time * 0.5f);
 
         if (_turn.Phase is TurnPhase.AimBase or TurnPhase.AimExtension)
         {
             Vector2 aimOrigin = selected.Position;
             Vector2 aimTarget = _turn.AimBaseTarget;
-            float radius = selected.EffectiveMovementRadius(_turn.ActivePlayer);
 
             if (_turn.Phase == TurnPhase.AimExtension)
             {
