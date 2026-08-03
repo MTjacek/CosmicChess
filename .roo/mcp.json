@@ -32,7 +32,8 @@
 			"autoApprove": [],
 			"alwaysAllow": [
 				"history",
-				"stale_decisions"
+				"stale_decisions",
+				"log_change"
 			]
 		}
 	}

@@ -2,8 +2,11 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using CosmicChess.Animation;
 using CosmicChess.Gameplay;
+using CosmicChess.Network;
+using CosmicChess.Network.Messages;
 using CosmicChess.UI;
 using FontStashSharp;
 using Microsoft.Xna.Framework;
@@ -19,6 +22,13 @@ public class Game1 : Game
     private Texture2D _pixel;
     private FontSystemManager _fontSystemManager;
     private SpriteFontBase _uiFont;
+
+    // Network mode
+    private readonly NetworkMode _networkMode;
+    private readonly string _hostOrPort;
+    private readonly int _port;
+    private NetworkServer _server;
+    private NetworkClient _client;
 
     // Game model
     private Board _board;
@@ -48,8 +58,12 @@ public class Game1 : Game
     private KeyboardState _previousKeyboard;
     private float _keyboardAimAngle;
 
-    public Game1()
+    public Game1(NetworkMode mode, string hostOrPort = null, int port = 55444)
     {
+        _networkMode = mode;
+        _hostOrPort = hostOrPort;
+        _port = port;
+
         _graphics = new GraphicsDeviceManager(this);
         Content.RootDirectory = "Content";
         IsMouseVisible = true;
@@ -83,6 +97,42 @@ public class Game1 : Game
             GraphicsDevice.Viewport.Height,
             margin);
 
+        if (_networkMode == NetworkMode.Client)
+        {
+            SetupEmptyGame();
+            StartClient();
+        }
+        else
+        {
+            SetupLocalGame();
+            if (_networkMode == NetworkMode.Host)
+            {
+                StartHost();
+            }
+        }
+
+        _turn.PieceSelected += OnPieceSelected;
+        _turn.PieceMoved += OnPieceMoved;
+        _turn.PieceSlain += OnPieceSlain;
+        _turn.BuffGained += OnBuffGained;
+        _turn.PlayerDefeated += OnPlayerDefeated;
+        _turn.TurnStarted += OnTurnStarted;
+
+        if (_networkMode != NetworkMode.Client)
+        {
+            ShowBanner($"{_turn.ActivePlayer.Name} — Select", _turn.ActivePlayer.Color);
+        }
+    }
+
+    private void SetupEmptyGame()
+    {
+        _players = Array.Empty<Player>();
+        _turn = new TurnController();
+        _turn.StartGame(_players, _board, 0);
+    }
+
+    private void SetupLocalGame()
+    {
         var player0 = new Player(0, new Color(0, 220, 255), "Player 1");
         var player1 = new Player(1, new Color(255, 100, 30), "Player 2");
 
@@ -93,15 +143,31 @@ public class Game1 : Game
 
         _turn = new TurnController();
         _turn.StartGame(_players, _board, 0);
+    }
 
-        _turn.PieceSelected += OnPieceSelected;
-        _turn.PieceMoved += OnPieceMoved;
-        _turn.PieceSlain += OnPieceSlain;
-        _turn.BuffGained += OnBuffGained;
-        _turn.PlayerDefeated += OnPlayerDefeated;
-        _turn.TurnStarted += OnTurnStarted;
+    private void StartHost()
+    {
+        int port = _port;
+        if (!string.IsNullOrEmpty(_hostOrPort) && int.TryParse(_hostOrPort, out var parsedPort))
+            port = parsedPort;
 
-        ShowBanner($"{_turn.ActivePlayer.Name} — Select", _turn.ActivePlayer.Color);
+        _server = new NetworkServer(port);
+        _server.SnapshotReady += snapshot =>
+        {
+            _turn.ApplySnapshot(snapshot);
+            _server.BroadcastSnapshot(snapshot);
+        };
+        _server.BuildSnapshotCallback = () => _turn.BuildSnapshot(_server.NextTick());
+        _server.Start();
+    }
+
+    private void StartClient()
+    {
+        string host = string.IsNullOrEmpty(_hostOrPort) ? "127.0.0.1" : _hostOrPort;
+        int port = _port;
+        _client = new NetworkClient(host, port);
+        _client.Disconnected += () => { };
+        _client.Connect();
     }
 
     private void CreatePiecesForPlayer(Player player, int side)
@@ -110,10 +176,11 @@ public class Game1 : Game
         float yKing = side == 0 ? 0.85f : 0.15f;
         float ySpear = side == 0 ? 0.65f : 0.35f;
 
-        var king = new Piece(player, PieceType.King, _board.RelativePosition(0.5f, yKing));
-        var left = new Piece(player, PieceType.SpearmanLeft, _board.RelativePosition(0.3f, ySpear));
-        var middle = new Piece(player, PieceType.SpearmanMiddle, _board.RelativePosition(0.5f, ySpear));
-        var right = new Piece(player, PieceType.SpearmanRight, _board.RelativePosition(0.7f, ySpear));
+        int idBase = side * 4;
+        var king = new Piece(player, PieceType.King, _board.RelativePosition(0.5f, yKing), idBase + 0);
+        var left = new Piece(player, PieceType.SpearmanLeft, _board.RelativePosition(0.3f, ySpear), idBase + 1);
+        var middle = new Piece(player, PieceType.SpearmanMiddle, _board.RelativePosition(0.5f, ySpear), idBase + 2);
+        var right = new Piece(player, PieceType.SpearmanRight, _board.RelativePosition(0.7f, ySpear), idBase + 3);
 
         player.AddPiece(king);
         player.AddPiece(left);
@@ -190,11 +257,30 @@ public class Game1 : Game
             Exit();
         }
 
+        if (_networkMode == NetworkMode.Client)
+        {
+            while (_client?.TryDequeueSnapshot(out var snapshot) == true)
+            {
+                _turn.ApplySnapshot(snapshot);
+                if (_players.Length == 0)
+                {
+                    _players = _turn.Players.ToArray();
+                }
+            }
+        }
+        else if (_networkMode == NetworkMode.Host)
+        {
+            while (_server?.TryDequeueCommand(out var command) == true)
+            {
+                ApplyRemoteCommand(command);
+            }
+        }
+
         if (_turn.Phase == TurnPhase.GameOver)
         {
-            if (keyboard.IsKeyDown(Keys.R) && _previousKeyboard.IsKeyUp(Keys.R))
+            if (keyboard.IsKeyDown(Keys.R) && _previousKeyboard.IsKeyUp(Keys.R) && CanLocalPlayerAct())
             {
-                ResetGame();
+                SendOrRequestRematch();
             }
         }
         else
@@ -204,27 +290,27 @@ public class Game1 : Game
 
             if (!inputBlocked)
             {
-                if (escapePressed || rightPressed)
+                if ((escapePressed || rightPressed) && CanLocalPlayerAct())
                 {
-                    _turn.Cancel();
+                    CancelAim();
                 }
 
-                if (_turn.Phase == TurnPhase.Idle && leftPressed)
+                if (_turn.Phase == TurnPhase.Idle && leftPressed && CanLocalPlayerAct())
                 {
                     Piece piece = HitTest(mousePosition);
                     if (piece != null)
                     {
-                        _turn.TrySelectPiece(piece);
+                        SelectPiece(piece);
                     }
                 }
 
-                if (_turn.Phase is TurnPhase.AimBase or TurnPhase.AimExtension)
+                if (_turn.Phase is TurnPhase.AimBase or TurnPhase.AimExtension && CanLocalPlayerAct())
                 {
                     UpdateAim(mousePosition, keyboard);
 
                     if (leftReleased)
                     {
-                        _turn.CommitAim();
+                        CommitAim();
                     }
                 }
             }
@@ -275,6 +361,188 @@ public class Game1 : Game
         base.Update(gameTime);
     }
 
+    private bool CanLocalPlayerAct()
+    {
+        return _networkMode switch
+        {
+            NetworkMode.Local => true,
+            NetworkMode.Host => _turn.ActivePlayer?.Id == 0,
+            NetworkMode.Client => _turn.ActivePlayer?.Id == _client?.LocalPlayerId,
+            _ => false
+        };
+    }
+
+    private int GetLocalPlayerId()
+    {
+        return _networkMode switch
+        {
+            NetworkMode.Host => 0,
+            NetworkMode.Client => _client?.LocalPlayerId ?? -1,
+            _ => -1
+        };
+    }
+
+    private void SelectPiece(Piece piece)
+    {
+        if (_networkMode == NetworkMode.Client)
+        {
+            _client?.SendSelectPiece(piece.Id);
+            return;
+        }
+
+        if (!_turn.TrySelectPiece(piece))
+            return;
+
+        if (_networkMode == NetworkMode.Host)
+        {
+            BroadcastSnapshot();
+        }
+    }
+
+    private void UpdateAim(Vector2 mousePosition, KeyboardState keyboard)
+    {
+        if (_turn.SelectedPiece == null)
+            return;
+
+        Vector2 origin = _turn.Phase == TurnPhase.AimExtension
+            ? _board.ClampInside(_turn.SelectedPiece.Position + Vector2.UnitX * 0.001f, _turn.SelectedPiece.PieceRadius)
+            : _turn.SelectedPiece.Position;
+
+        Vector2 delta = mousePosition - origin;
+
+        // Keyboard nudge overrides the mouse angle when held.
+        bool usingKeyboard = false;
+        float aimDelta = 2f * (1f / 60f);
+        if (keyboard.IsKeyDown(Keys.Left) || keyboard.IsKeyDown(Keys.A))
+        {
+            _keyboardAimAngle -= aimDelta;
+            usingKeyboard = true;
+        }
+        else if (keyboard.IsKeyDown(Keys.Right) || keyboard.IsKeyDown(Keys.D))
+        {
+            _keyboardAimAngle += aimDelta;
+            usingKeyboard = true;
+        }
+
+        if (usingKeyboard)
+        {
+            float radius = _turn.Phase == TurnPhase.AimExtension
+                ? Piece.ExtensionRadius
+                : _turn.SelectedPiece.EffectiveMovementRadius(_turn.ActivePlayer);
+            mousePosition = origin + new Vector2(MathF.Cos(_keyboardAimAngle), MathF.Sin(_keyboardAimAngle)) * radius;
+        }
+        else if (delta != Vector2.Zero)
+        {
+            _keyboardAimAngle = MathF.Atan2(delta.Y, delta.X);
+        }
+
+        SetAim(mousePosition);
+    }
+
+    private void SetAim(Vector2 target)
+    {
+        if (_networkMode == NetworkMode.Client)
+        {
+            _client?.SendSetAim(target);
+            return;
+        }
+
+        _turn.SetAim(target);
+
+        if (_networkMode == NetworkMode.Host)
+        {
+            BroadcastSnapshot();
+        }
+    }
+
+    private void CommitAim()
+    {
+        if (_networkMode == NetworkMode.Client)
+        {
+            _client?.SendCommitAim();
+            return;
+        }
+
+        _turn.CommitAim();
+
+        if (_networkMode == NetworkMode.Host)
+        {
+            BroadcastSnapshot();
+        }
+    }
+
+    private void CancelAim()
+    {
+        if (_networkMode == NetworkMode.Client)
+        {
+            _client?.SendCancel();
+            return;
+        }
+
+        _turn.Cancel();
+
+        if (_networkMode == NetworkMode.Host)
+        {
+            BroadcastSnapshot();
+        }
+    }
+
+    private void SendOrRequestRematch()
+    {
+        if (_networkMode == NetworkMode.Client)
+        {
+            _client?.SendRequestRematch();
+            return;
+        }
+
+        ResetGame();
+
+        if (_networkMode == NetworkMode.Host)
+        {
+            BroadcastSnapshot();
+        }
+    }
+
+    private void ApplyRemoteCommand(object command)
+    {
+        switch (command)
+        {
+            case SelectPieceCommand select:
+            {
+                var piece = _players.SelectMany(p => p.Pieces).FirstOrDefault(p => p.Id == select.PieceId);
+                if (piece != null)
+                    _turn.TrySelectPiece(piece);
+                break;
+            }
+            case SetAimCommand aim:
+                _turn.SetAim(aim.Target);
+                break;
+            case CommitAimCommand:
+                _turn.CommitAim();
+                break;
+            case CancelCommand:
+                _turn.Cancel();
+                break;
+            case RequestRematchCommand:
+                ResetGame();
+                break;
+        }
+
+        if (_networkMode == NetworkMode.Host)
+        {
+            BroadcastSnapshot();
+        }
+    }
+
+    private void BroadcastSnapshot()
+    {
+        if (_server == null)
+            return;
+
+        var snapshot = _turn.BuildSnapshot(_server.NextTick());
+        _server.BroadcastSnapshot(snapshot);
+    }
+
     private void ResetGame()
     {
         foreach (var player in _players)
@@ -323,46 +591,6 @@ public class Game1 : Game
         return best;
     }
 
-    private void UpdateAim(Vector2 mousePosition, KeyboardState keyboard)
-    {
-        if (_turn.SelectedPiece == null)
-            return;
-
-        Vector2 origin = _turn.Phase == TurnPhase.AimExtension
-            ? _board.ClampInside(_turn.SelectedPiece.Position + Vector2.UnitX * 0.001f, _turn.SelectedPiece.PieceRadius)
-            : _turn.SelectedPiece.Position;
-
-        Vector2 delta = mousePosition - origin;
-
-        // Keyboard nudge overrides the mouse angle when held.
-        bool usingKeyboard = false;
-        float aimDelta = 2f * (1f / 60f);
-        if (keyboard.IsKeyDown(Keys.Left) || keyboard.IsKeyDown(Keys.A))
-        {
-            _keyboardAimAngle -= aimDelta;
-            usingKeyboard = true;
-        }
-        else if (keyboard.IsKeyDown(Keys.Right) || keyboard.IsKeyDown(Keys.D))
-        {
-            _keyboardAimAngle += aimDelta;
-            usingKeyboard = true;
-        }
-
-        if (usingKeyboard)
-        {
-            float radius = _turn.Phase == TurnPhase.AimExtension
-                ? Piece.ExtensionRadius
-                : _turn.SelectedPiece.EffectiveMovementRadius(_turn.ActivePlayer);
-            mousePosition = origin + new Vector2(MathF.Cos(_keyboardAimAngle), MathF.Sin(_keyboardAimAngle)) * radius;
-        }
-        else if (delta != Vector2.Zero)
-        {
-            _keyboardAimAngle = MathF.Atan2(delta.Y, delta.X);
-        }
-
-        _turn.SetAim(mousePosition);
-    }
-
     protected override void Draw(GameTime gameTime)
     {
         GraphicsDevice.Clear(new Color(14, 18, 28));
@@ -380,6 +608,7 @@ public class Game1 : Game
             DrawBuffPanel();
             DrawBanner();
             DrawGameOverOverlay();
+            DrawNetworkStatus();
         }
 
         _spriteBatch.End();
@@ -575,9 +804,65 @@ public class Game1 : Game
         _spriteBatch.DrawString(hintFont, hint, new Vector2((GraphicsDevice.Viewport.Width - hintSize.X) / 2f, pos.Y + size.Y + 12), Color.LightGray);
     }
 
+    private void DrawNetworkStatus()
+    {
+        SpriteFontBase font = _fontSystemManager.GetFont(14);
+        var localPlayer = _players.FirstOrDefault(p => p.Id == GetLocalPlayerId()) ?? _turn.ActivePlayer;
+
+        string modeText = _networkMode.ToString();
+        string statusText = GetNetworkStatusText();
+        string localText = localPlayer != null ? $"You: {localPlayer.Name}" : "You: —";
+        string activeText = _turn.ActivePlayer != null ? $"Turn: {_turn.ActivePlayer.Name}" : "Turn: —";
+
+        string[] lines =
+        {
+            $"Mode: {modeText}",
+            $"Status: {statusText}",
+            localText,
+            activeText
+        };
+
+        float maxWidth = 0f;
+        foreach (var line in lines)
+        {
+            Vector2 size = font.MeasureString(line);
+            if (size.X > maxWidth)
+                maxWidth = size.X;
+        }
+
+        int padding = 8;
+        int lineHeight = 18;
+        int x = GraphicsDevice.Viewport.Width - (int)maxWidth - padding * 2 - 8;
+        int y = GraphicsDevice.Viewport.Height - (lines.Length * lineHeight) - padding * 2 - 8;
+        int width = (int)maxWidth + padding * 2;
+        int height = lines.Length * lineHeight + padding * 2;
+
+        _spriteBatch.Draw(_pixel, new Rectangle(x, y, width, height), Color.Black * 0.55f);
+
+        for (int i = 0; i < lines.Length; i++)
+        {
+            Color color = i == 0 || i == 1 ? Color.White : Color.LightGray;
+            _spriteBatch.DrawString(font, lines[i], new Vector2(x + padding, y + padding + i * lineHeight), color);
+        }
+    }
+
+    private string GetNetworkStatusText()
+    {
+        return _networkMode switch
+        {
+            NetworkMode.Local => "Local",
+            NetworkMode.Host => _server?.IsConnected == true ? "Connected" : "Listening...",
+            NetworkMode.Client => _client?.ConnectionFailed == true ? _client.FailureReason
+                : _client?.IsConnected == true ? "Connected" : "Connecting...",
+            _ => "Unknown"
+        };
+    }
+
     protected override void UnloadContent()
     {
         _fontSystemManager?.Dispose();
+        _server?.Dispose();
+        _client?.Dispose();
         base.UnloadContent();
     }
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using CosmicChess.Network.Messages;
 using Microsoft.Xna.Framework;
 
 namespace CosmicChess.Gameplay;
@@ -350,4 +351,180 @@ public class TurnController
         PieceType.SpearmanRight => BuffType.KingMovement,
         _ => BuffType.None
     };
+
+    public GameSnapshot BuildSnapshot(int tick)
+    {
+        var snapshot = new GameSnapshot
+        {
+            Tick = tick,
+            Phase = Phase,
+            ActivePlayerId = ActivePlayer?.Id ?? 0,
+            WinnerPlayerId = Winner?.Id
+        };
+
+        foreach (var player in _players)
+        {
+            snapshot.Players.Add(new PlayerSnapshot
+            {
+                Id = player.Id,
+                Color = player.Color,
+                Name = player.Name,
+                HasSpearmanMovementBuff = player.HasSpearmanMovementBuff,
+                HasTerritoryRadiusBuff = player.HasTerritoryRadiusBuff,
+                HasKingMovementBuff = player.HasKingMovementBuff
+            });
+        }
+
+        foreach (var player in _players)
+        {
+            foreach (var piece in player.Pieces)
+            {
+                snapshot.Pieces.Add(new PieceSnapshot
+                {
+                    Id = piece.Id,
+                    OwnerId = piece.OwnerId,
+                    Type = piece.Type,
+                    Position = piece.Position,
+                    IsSlain = piece.IsSlain,
+                    Subjugated = piece.Subjugated,
+                    SubjugatedByPieceId = piece.SubjugatedBy?.Id
+                });
+            }
+        }
+
+        return snapshot;
+    }
+
+    public void ApplySnapshot(GameSnapshot snapshot)
+    {
+        const float epsilon = 0.5f;
+
+        // Ensure players exist.
+        foreach (var ps in snapshot.Players)
+        {
+            if (!_players.Any(p => p.Id == ps.Id))
+            {
+                var player = new Player(ps.Id, ps.Color, ps.Name ?? $"Player {ps.Id + 1}");
+                _players.Add(player);
+            }
+        }
+
+        foreach (var ps in snapshot.Players)
+        {
+            var player = _players.First(p => p.Id == ps.Id);
+            if (player.Name != ps.Name && !string.IsNullOrEmpty(ps.Name))
+                player.Name = ps.Name;
+
+            if (player.HasSpearmanMovementBuff != ps.HasSpearmanMovementBuff)
+            {
+                player.HasSpearmanMovementBuff = ps.HasSpearmanMovementBuff;
+                if (ps.HasSpearmanMovementBuff)
+                    BuffGained?.Invoke(player, BuffType.SpearmanMovement);
+            }
+
+            if (player.HasTerritoryRadiusBuff != ps.HasTerritoryRadiusBuff)
+            {
+                player.HasTerritoryRadiusBuff = ps.HasTerritoryRadiusBuff;
+                if (ps.HasTerritoryRadiusBuff)
+                    BuffGained?.Invoke(player, BuffType.TerritoryRadius);
+            }
+
+            if (player.HasKingMovementBuff != ps.HasKingMovementBuff)
+            {
+                player.HasKingMovementBuff = ps.HasKingMovementBuff;
+                if (ps.HasKingMovementBuff)
+                    BuffGained?.Invoke(player, BuffType.KingMovement);
+            }
+        }
+
+        // Ensure pieces exist and update state.
+        var oldActiveId = ActivePlayer?.Id ?? -1;
+        var pieceMap = _players.SelectMany(p => p.Pieces).ToDictionary(p => p.Id);
+
+        foreach (var ps in snapshot.Pieces)
+        {
+            if (!pieceMap.TryGetValue(ps.Id, out var piece))
+            {
+                var owner = _players.FirstOrDefault(p => p.Id == ps.OwnerId);
+                piece = new Piece(owner, ps.Type, ps.Position, ps.Id)
+                {
+                    OwnerColor = owner?.Color ?? Color.White,
+                    IsSlain = ps.IsSlain,
+                    Subjugated = ps.Subjugated,
+                    StartPosition = ps.Position
+                };
+                owner?.AddPiece(piece);
+                pieceMap[ps.Id] = piece;
+            }
+
+            piece.OwnerId = ps.OwnerId;
+            if (piece.Owner == null || piece.Owner.Id != ps.OwnerId)
+            {
+                piece.Owner = _players.FirstOrDefault(p => p.Id == ps.OwnerId);
+            }
+
+            piece.Type = ps.Type;
+
+            var oldPosition = piece.Position;
+            if (Vector2.Distance(piece.Position, ps.Position) > epsilon)
+            {
+                piece.Position = ps.Position;
+                if (!ps.IsSlain)
+                    PieceMoved?.Invoke(piece, oldPosition);
+            }
+
+            if (piece.IsSlain != ps.IsSlain)
+            {
+                piece.IsSlain = ps.IsSlain;
+                if (ps.IsSlain)
+                    PieceSlain?.Invoke(piece);
+            }
+
+            piece.Subjugated = ps.Subjugated;
+        }
+
+        // Resolve SubjugatedBy references after all pieces exist.
+        foreach (var ps in snapshot.Pieces)
+        {
+            if (pieceMap.TryGetValue(ps.Id, out var piece))
+            {
+                piece.SubjugatedBy = ps.SubjugatedByPieceId.HasValue && pieceMap.TryGetValue(ps.SubjugatedByPieceId.Value, out var subjugator)
+                    ? subjugator
+                    : null;
+            }
+        }
+
+        // Update active player and phase.
+        if (ActivePlayer == null || ActivePlayer.Id != snapshot.ActivePlayerId)
+        {
+            ActivePlayer = _players.FirstOrDefault(p => p.Id == snapshot.ActivePlayerId);
+            TurnStarted?.Invoke(ActivePlayer);
+        }
+
+        if (Phase != snapshot.Phase)
+        {
+            Phase = snapshot.Phase;
+            PhaseChanged?.Invoke(Phase);
+        }
+
+        var winner = snapshot.WinnerPlayerId.HasValue
+            ? _players.FirstOrDefault(p => p.Id == snapshot.WinnerPlayerId.Value)
+            : null;
+        if (Winner != winner)
+        {
+            Winner = winner;
+            if (winner != null && Phase != TurnPhase.GameOver)
+            {
+                var defeated = _players.FirstOrDefault(p => p != winner);
+                if (defeated != null)
+                    PlayerDefeated?.Invoke(defeated);
+            }
+        }
+
+        // Update internal aim state from selected piece position when applicable.
+        if (SelectedPiece != null && Phase is TurnPhase.AimBase or TurnPhase.AimExtension)
+        {
+            ComputeAimTargets();
+        }
+    }
 }
