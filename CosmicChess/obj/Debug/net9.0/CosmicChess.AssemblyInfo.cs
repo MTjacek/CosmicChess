@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("CosmicChess")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+12b033b022b1ac4e8e31d57e91c5fc6570002d07")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+19753b10ef09d9163cd7012e0f3afa72e0064bec")]
 [assembly: System.Reflection.AssemblyProductAttribute("CosmicChess")]
 [assembly: System.Reflection.AssemblyTitleAttribute("CosmicChess")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

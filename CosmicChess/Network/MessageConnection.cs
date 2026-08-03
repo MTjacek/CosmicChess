@@ -72,9 +72,7 @@ public sealed class MessageConnection : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        JsonElement payloadElement = payload == null
-            ? JsonSerializer.SerializeToElement(new object(), NetJson.Options)
-            : JsonSerializer.SerializeToElement(payload, NetJson.Options);
+        JsonElement payloadElement = JsonSerializer.SerializeToElement(payload, NetJson.Options);
 
         var envelope = new Messages.Envelope
         {

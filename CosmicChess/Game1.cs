@@ -285,18 +285,41 @@ public class Game1 : Game
                 if (envelope?.Type == null)
                     continue;
 
-                object command = envelope.Type switch
+                switch (envelope.Type)
                 {
-                    "select" => envelope.Payload.Deserialize<SelectPieceCommand>(NetJson.Options),
-                    "aim" => envelope.Payload.Deserialize<SetAimCommand>(NetJson.Options),
-                    "commit" => new CommitAimCommand(),
-                    "cancel" => new CancelCommand(),
-                    "rematch" => new RequestRematchCommand(),
-                    _ => null
-                };
+                    case "select":
+                    {
+                        var cmd = envelope.Payload.Deserialize<SelectPieceCommand>(NetJson.Options);
+                        if (cmd != null)
+                        {
+                            var piece = _players.SelectMany(p => p.Pieces).FirstOrDefault(p => p.Id == cmd.PieceId);
+                            if (piece != null)
+                                _turn.TrySelectPiece(piece);
+                        }
+                        break;
+                    }
+                    case "aim":
+                    {
+                        var cmd = envelope.Payload.Deserialize<SetAimCommand>(NetJson.Options);
+                        if (cmd != null)
+                            _turn.SetAim(cmd.Target);
+                        break;
+                    }
+                    case "commit":
+                        _turn.CommitAim();
+                        break;
+                    case "cancel":
+                        _turn.Cancel();
+                        break;
+                    case "rematch":
+                        ResetGame();
+                        break;
+                }
 
-                if (command != null)
-                    ApplyRemoteCommand(command);
+                if (_networkMode == NetworkMode.Host)
+                {
+                    BroadcastSnapshot();
+                }
             }
         }
 
@@ -527,36 +550,6 @@ public class Game1 : Game
         }
     }
 
-    private void ApplyRemoteCommand(object command)
-    {
-        switch (command)
-        {
-            case SelectPieceCommand select:
-            {
-                var piece = _players.SelectMany(p => p.Pieces).FirstOrDefault(p => p.Id == select.PieceId);
-                if (piece != null)
-                    _turn.TrySelectPiece(piece);
-                break;
-            }
-            case SetAimCommand aim:
-                _turn.SetAim(aim.Target);
-                break;
-            case CommitAimCommand:
-                _turn.CommitAim();
-                break;
-            case CancelCommand:
-                _turn.Cancel();
-                break;
-            case RequestRematchCommand:
-                ResetGame();
-                break;
-        }
-
-        if (_networkMode == NetworkMode.Host)
-        {
-            BroadcastSnapshot();
-        }
-    }
 
     private void BroadcastSnapshot()
     {
