@@ -19,7 +19,7 @@ public sealed class NetworkServer : IDisposable
     private Task _listenTask;
     private int _tick;
 
-    private readonly ConcurrentQueue<object> _incomingCommands = new();
+    private readonly ConcurrentQueue<string> _incomingCommands = new();
     private readonly ConcurrentQueue<GameSnapshot> _incomingSnapshots = new();
 
     public int Port { get; }
@@ -80,29 +80,7 @@ public sealed class NetworkServer : IDisposable
             async json =>
             {
                 await Task.Yield();
-                try
-                {
-                    var envelope = JsonSerializer.Deserialize<Envelope>(json, NetJson.Options);
-                    if (envelope?.Type == null)
-                        return;
-
-                    object command = envelope.Type switch
-                    {
-                        "select" => JsonSerializer.Deserialize<SelectPieceCommand>(envelope.Payload, NetJson.Options),
-                        "aim" => JsonSerializer.Deserialize<SetAimCommand>(envelope.Payload, NetJson.Options),
-                        "commit" => new CommitAimCommand(),
-                        "cancel" => new CancelCommand(),
-                        "rematch" => new RequestRematchCommand(),
-                        _ => null
-                    };
-
-                    if (command != null)
-                        _incomingCommands.Enqueue(command);
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[NetworkServer] command parse error: {ex}");
-                }
+                _incomingCommands.Enqueue(json);
             },
             async ex =>
             {
@@ -122,12 +100,7 @@ public sealed class NetworkServer : IDisposable
         {
             try
             {
-                var envelope = new Envelope
-                {
-                    Type = "snapshot",
-                    Payload = JsonSerializer.Serialize(snapshot, NetJson.Options)
-                };
-                await _clientConnection.SendAsync(envelope, _cts?.Token ?? default).ConfigureAwait(false);
+                await _clientConnection.SendAsync(snapshot, _cts?.Token ?? default).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -136,14 +109,9 @@ public sealed class NetworkServer : IDisposable
         });
     }
 
-    public void EnqueueLocalSnapshot(GameSnapshot snapshot)
+    public bool TryDequeueCommand(out string json)
     {
-        _incomingSnapshots.Enqueue(snapshot);
-    }
-
-    public bool TryDequeueCommand(out object command)
-    {
-        return _incomingCommands.TryDequeue(out command);
+        return _incomingCommands.TryDequeue(out json);
     }
 
     public bool TryDequeueSnapshot(out GameSnapshot snapshot)

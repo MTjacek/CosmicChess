@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace CosmicChess.Network.Messages;
@@ -8,5 +9,5 @@ public class Envelope
     public string Type { get; set; } = "";
 
     [JsonPropertyName("payload")]
-    public string Payload { get; set; } = "";
+    public JsonElement Payload { get; set; }
 }

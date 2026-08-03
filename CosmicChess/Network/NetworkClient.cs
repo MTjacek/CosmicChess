@@ -18,7 +18,7 @@ public sealed class NetworkClient : IDisposable
     private CancellationTokenSource _cts;
     private Task _connectTask;
 
-    private readonly ConcurrentQueue<GameSnapshot> _incomingSnapshots = new();
+    private readonly ConcurrentQueue<string> _incomingSnapshots = new();
 
     public int LocalPlayerId { get; private set; } = -1;
     public bool IsConnected => _connection?.IsConnected == true;
@@ -48,6 +48,19 @@ public sealed class NetworkClient : IDisposable
             var client = new TcpClient { NoDelay = true };
             await client.ConnectAsync(_host, _port, cancellationToken).ConfigureAwait(false);
             _connection = new MessageConnection(client);
+
+            var welcomeJson = await _connection.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+            if (welcomeJson != null)
+            {
+                var envelope = JsonSerializer.Deserialize<Envelope>(welcomeJson, NetJson.Options);
+                if (envelope?.Type == "welcome")
+                {
+                    var welcome = envelope.Payload.Deserialize<WelcomeMessage>(NetJson.Options);
+                    if (welcome != null)
+                        LocalPlayerId = welcome.YourPlayerId;
+                }
+            }
+
             _ = Task.Run(() => ReceiveLoopAsync(cancellationToken));
         }
         catch (Exception ex)
@@ -67,31 +80,7 @@ public sealed class NetworkClient : IDisposable
             async json =>
             {
                 await Task.Yield();
-                try
-                {
-                    var envelope = JsonSerializer.Deserialize<Envelope>(json, NetJson.Options);
-                    if (envelope?.Type == null)
-                        return;
-
-                    if (envelope.Type == "welcome")
-                    {
-                        var welcome = JsonSerializer.Deserialize<WelcomeMessage>(envelope.Payload, NetJson.Options);
-                        if (welcome != null)
-                            LocalPlayerId = welcome.YourPlayerId;
-                        return;
-                    }
-
-                    if (envelope.Type == "snapshot")
-                    {
-                        var snapshot = JsonSerializer.Deserialize<GameSnapshot>(envelope.Payload, NetJson.Options);
-                        if (snapshot != null)
-                            _incomingSnapshots.Enqueue(snapshot);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[NetworkClient] receive parse error: {ex}");
-                }
+                _incomingSnapshots.Enqueue(json);
             },
             async ex =>
             {
@@ -102,25 +91,19 @@ public sealed class NetworkClient : IDisposable
             cancellationToken).ConfigureAwait(false);
     }
 
-    public bool TryDequeueSnapshot(out GameSnapshot snapshot)
+    public bool TryDequeueSnapshot(out string json)
     {
-        return _incomingSnapshots.TryDequeue(out snapshot);
+        return _incomingSnapshots.TryDequeue(out json);
     }
 
-    private async Task SendAsync(string type, object payload)
+    private async Task SendAsync<T>(string type, T payload)
     {
         if (_connection == null || !_connection.IsConnected)
             return;
 
-        var envelope = new Envelope
-        {
-            Type = type,
-            Payload = payload == null ? "{}" : JsonSerializer.Serialize(payload, payload.GetType(), NetJson.Options)
-        };
-
         try
         {
-            await _connection.SendAsync(envelope, _cts?.Token ?? default).ConfigureAwait(false);
+            await _connection.SendAsync(type, payload, _cts?.Token ?? default).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

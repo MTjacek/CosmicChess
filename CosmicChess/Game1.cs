@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using CosmicChess.Animation;
 using CosmicChess.Gameplay;
 using CosmicChess.Network;
@@ -259,20 +260,43 @@ public class Game1 : Game
 
         if (_networkMode == NetworkMode.Client)
         {
-            while (_client?.TryDequeueSnapshot(out var snapshot) == true)
+            while (_client?.TryDequeueSnapshot(out var snapshotJson) == true)
             {
-                _turn.ApplySnapshot(snapshot);
-                if (_players.Length == 0)
+                var envelope = JsonSerializer.Deserialize<Envelope>(snapshotJson, NetJson.Options);
+                if (envelope?.Type == "snapshot")
                 {
-                    _players = _turn.Players.ToArray();
+                    var snapshot = envelope.Payload.Deserialize<GameSnapshot>(NetJson.Options);
+                    if (snapshot != null)
+                    {
+                        _turn.ApplySnapshot(snapshot);
+                        if (_players.Length == 0)
+                        {
+                            _players = _turn.Players.ToArray();
+                        }
+                    }
                 }
             }
         }
         else if (_networkMode == NetworkMode.Host)
         {
-            while (_server?.TryDequeueCommand(out var command) == true)
+            while (_server?.TryDequeueCommand(out var commandJson) == true)
             {
-                ApplyRemoteCommand(command);
+                var envelope = JsonSerializer.Deserialize<Envelope>(commandJson, NetJson.Options);
+                if (envelope?.Type == null)
+                    continue;
+
+                object command = envelope.Type switch
+                {
+                    "select" => envelope.Payload.Deserialize<SelectPieceCommand>(NetJson.Options),
+                    "aim" => envelope.Payload.Deserialize<SetAimCommand>(NetJson.Options),
+                    "commit" => new CommitAimCommand(),
+                    "cancel" => new CancelCommand(),
+                    "rematch" => new RequestRematchCommand(),
+                    _ => null
+                };
+
+                if (command != null)
+                    ApplyRemoteCommand(command);
             }
         }
 
