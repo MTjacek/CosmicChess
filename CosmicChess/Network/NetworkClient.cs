@@ -67,7 +67,7 @@ public sealed class NetworkClient : IDisposable
         {
             Debug.WriteLine($"[NetworkClient] connect error: {ex}");
             ConnectionFailed = true;
-            FailureReason = "Connection failed — check host IP/port";
+            FailureReason = $"Connection failed: {ex.Message}";
         }
     }
 

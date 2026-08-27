@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -53,6 +54,9 @@ public class Game1 : Game
 
     // Rematch state
     private int _rematchCount;
+
+    // Snapshot queue for host (marshalled to main thread)
+    private readonly ConcurrentQueue<GameSnapshot> _hostSnapshots = new();
 
     // Input
     private MouseState _previousMouse;
@@ -153,11 +157,7 @@ public class Game1 : Game
             port = parsedPort;
 
         _server = new NetworkServer(port);
-        _server.SnapshotReady += snapshot =>
-        {
-            _turn.ApplySnapshot(snapshot);
-            _server.BroadcastSnapshot(snapshot);
-        };
+        _server.SnapshotReady += snapshot => _hostSnapshots.Enqueue(snapshot);
         _server.BuildSnapshotCallback = () => _turn.BuildSnapshot(_server.NextTick());
         _server.Start();
     }
@@ -262,23 +262,36 @@ public class Game1 : Game
         {
             while (_client?.TryDequeueSnapshot(out var snapshotJson) == true)
             {
-                var envelope = JsonSerializer.Deserialize<Envelope>(snapshotJson, NetJson.Options);
-                if (envelope?.Type == "snapshot")
+                try
                 {
-                    var snapshot = envelope.Payload.Deserialize<GameSnapshot>(NetJson.Options);
-                    if (snapshot != null)
+                    var envelope = JsonSerializer.Deserialize<Envelope>(snapshotJson, NetJson.Options);
+                    if (envelope?.Type == "snapshot")
                     {
-                        _turn.ApplySnapshot(snapshot);
-                        if (_players.Length == 0)
+                        var snapshot = envelope.Payload.Deserialize<GameSnapshot>(NetJson.Options);
+                        if (snapshot != null)
                         {
-                            _players = _turn.Players.ToArray();
+                            _turn.ApplySnapshot(snapshot);
+                            if (_players.Length == 0)
+                            {
+                                _players = _turn.Players.ToArray();
+                            }
                         }
                     }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[Game1] failed to apply client snapshot: {ex}");
                 }
             }
         }
         else if (_networkMode == NetworkMode.Host)
         {
+            while (_hostSnapshots.TryDequeue(out var snapshot))
+            {
+                _turn.ApplySnapshot(snapshot);
+                _server.BroadcastSnapshot(snapshot);
+            }
+
             while (_server?.TryDequeueCommand(out var commandJson) == true)
             {
                 var envelope = JsonSerializer.Deserialize<Envelope>(commandJson, NetJson.Options);
