@@ -20,10 +20,18 @@ public sealed class NetworkClient : IDisposable
 
     private readonly ConcurrentQueue<string> _incomingSnapshots = new();
 
+    private long _lastPingSent;
+    private long _lastPongReceived;
+    private int _currentPingMs = -1;
+    private readonly Stopwatch _pingTimer = new();
+    private const float PingIntervalSeconds = 1f;
+    private float _pingAccumulator;
+
     public int LocalPlayerId { get; private set; } = -1;
     public bool IsConnected => _connection?.IsConnected == true;
     public bool ConnectionFailed { get; private set; }
     public string FailureReason { get; private set; }
+    public int PingMs => _currentPingMs;
 
 #pragma warning disable CS0067
     public event Action Disconnected;
@@ -48,6 +56,7 @@ public sealed class NetworkClient : IDisposable
             var client = new TcpClient { NoDelay = true };
             await client.ConnectAsync(_host, _port, cancellationToken).ConfigureAwait(false);
             _connection = new MessageConnection(client);
+            _pingTimer.Restart();
 
             var welcomeJson = await _connection.ReceiveAsync(cancellationToken).ConfigureAwait(false);
             if (welcomeJson != null)
@@ -80,7 +89,22 @@ public sealed class NetworkClient : IDisposable
             async json =>
             {
                 await Task.Yield();
-                _incomingSnapshots.Enqueue(json);
+                try
+                {
+                    var envelope = JsonSerializer.Deserialize<Envelope>(json, NetJson.Options);
+                    if (envelope?.Type == "pong")
+                    {
+                        RecordPong();
+                    }
+                    else
+                    {
+                        _incomingSnapshots.Enqueue(json);
+                    }
+                }
+                catch
+                {
+                    _incomingSnapshots.Enqueue(json);
+                }
             },
             async ex =>
             {
@@ -94,6 +118,44 @@ public sealed class NetworkClient : IDisposable
     public bool TryDequeueSnapshot(out string json)
     {
         return _incomingSnapshots.TryDequeue(out json);
+    }
+
+    public void Update(float deltaSeconds)
+    {
+        if (!IsConnected)
+            return;
+
+        _pingAccumulator += deltaSeconds;
+        if (_pingAccumulator >= PingIntervalSeconds)
+        {
+            _pingAccumulator -= PingIntervalSeconds;
+            _ = SendPingAsync();
+        }
+    }
+
+    private async Task SendPingAsync()
+    {
+        if (_connection == null || !_connection.IsConnected)
+            return;
+
+        _lastPingSent = _pingTimer.ElapsedMilliseconds;
+        try
+        {
+            await _connection.SendAsync("ping", new PingCommand(), _cts?.Token ?? default).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[NetworkClient] ping error: {ex}");
+        }
+    }
+
+    private void RecordPong()
+    {
+        _lastPongReceived = _pingTimer.ElapsedMilliseconds;
+        long delta = _lastPongReceived - _lastPingSent;
+        if (delta < 0)
+            delta = 0;
+        _currentPingMs = (int)delta;
     }
 
     private async Task SendAsync<T>(string type, T payload)
@@ -123,5 +185,6 @@ public sealed class NetworkClient : IDisposable
         _connection?.Dispose();
         try { _connectTask?.Wait(TimeSpan.FromSeconds(2)); } catch { }
         _cts?.Dispose();
+        _pingTimer.Stop();
     }
 }

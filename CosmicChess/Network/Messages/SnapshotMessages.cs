@@ -29,7 +29,11 @@ public class GameSnapshot
     public int Tick;
     public TurnPhase Phase;
     public int ActivePlayerId;
+    public int? SelectedPieceId;
     public List<PieceSnapshot> Pieces = new();
     public List<PlayerSnapshot> Players = new();
     public int? WinnerPlayerId;
+    public Vector2Data? AimRawTarget;
+    public Vector2Data? AimBaseTarget;
+    public Vector2Data? AimExtensionTarget;
 }

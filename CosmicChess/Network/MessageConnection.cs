@@ -44,6 +44,8 @@ public sealed class MessageConnection : IDisposable
                 nameof(Messages.CommitAimCommand) => "commit",
                 nameof(Messages.CancelCommand) => "cancel",
                 nameof(Messages.RequestRematchCommand) => "rematch",
+                nameof(Messages.PingCommand) => "ping",
+                nameof(Messages.PongMessage) => "pong",
                 _ => typeof(T).Name
             },
             Payload = payloadElement

@@ -80,7 +80,22 @@ public sealed class NetworkServer : IDisposable
             async json =>
             {
                 await Task.Yield();
-                _incomingCommands.Enqueue(json);
+                try
+                {
+                    var envelope = JsonSerializer.Deserialize<Envelope>(json, NetJson.Options);
+                    if (envelope?.Type == "ping")
+                    {
+                        await SendPongAsync().ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        _incomingCommands.Enqueue(json);
+                    }
+                }
+                catch
+                {
+                    _incomingCommands.Enqueue(json);
+                }
             },
             async ex =>
             {
@@ -89,6 +104,21 @@ public sealed class NetworkServer : IDisposable
                 ClientDisconnected?.Invoke();
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task SendPongAsync()
+    {
+        if (_clientConnection == null || !_clientConnection.IsConnected)
+            return;
+
+        try
+        {
+            await _clientConnection.SendAsync("pong", new PongMessage(), _cts?.Token ?? default).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[NetworkServer] pong error: {ex}");
+        }
     }
 
     public void BroadcastSnapshot(GameSnapshot snapshot)

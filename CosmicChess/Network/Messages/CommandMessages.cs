@@ -21,3 +21,11 @@ public class CancelCommand
 public class RequestRematchCommand
 {
 }
+
+public class PingCommand
+{
+}
+
+public class PongMessage
+{
+}

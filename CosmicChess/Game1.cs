@@ -197,6 +197,12 @@ public class Game1 : Game
 
     private void OnPieceMoved(Piece piece, Vector2 from)
     {
+        // If this piece is already animating to the same target, don't restart
+        // the animation. This prevents the client from snapping a piece back to
+        // the start of its move when a host snapshot arrives mid-animation.
+        if (_movePiece == piece && _moveTarget == piece.Position)
+            return;
+
         _movePiece = piece;
         _moveStart = from;
         _moveTarget = piece.Position;
@@ -258,6 +264,8 @@ public class Game1 : Game
             Exit();
         }
 
+        _client?.Update(dt);
+
         if (_networkMode == NetworkMode.Client)
         {
             while (_client?.TryDequeueSnapshot(out var snapshotJson) == true)
@@ -292,6 +300,7 @@ public class Game1 : Game
                 _server.BroadcastSnapshot(snapshot);
             }
 
+            bool stateChanged = false;
             while (_server?.TryDequeueCommand(out var commandJson) == true)
             {
                 var envelope = JsonSerializer.Deserialize<Envelope>(commandJson, NetJson.Options);
@@ -307,7 +316,7 @@ public class Game1 : Game
                         {
                             var piece = _players.SelectMany(p => p.Pieces).FirstOrDefault(p => p.Id == cmd.PieceId);
                             if (piece != null)
-                                _turn.TrySelectPiece(piece);
+                                stateChanged |= _turn.TrySelectPiece(piece);
                         }
                         break;
                     }
@@ -315,24 +324,30 @@ public class Game1 : Game
                     {
                         var cmd = envelope.Payload.Deserialize<SetAimCommand>(NetJson.Options);
                         if (cmd != null)
+                        {
                             _turn.SetAim(cmd.Target);
+                            stateChanged = true;
+                        }
                         break;
                     }
                     case "commit":
                         _turn.CommitAim();
+                        stateChanged = true;
                         break;
                     case "cancel":
                         _turn.Cancel();
+                        stateChanged = true;
                         break;
                     case "rematch":
                         ResetGame();
+                        stateChanged = true;
                         break;
                 }
+            }
 
-                if (_networkMode == NetworkMode.Host)
-                {
-                    BroadcastSnapshot();
-                }
+            if (stateChanged)
+            {
+                BroadcastSnapshot();
             }
         }
 
@@ -395,7 +410,10 @@ public class Game1 : Game
                 _movePiece.Position = _moveTarget;
                 _movePiece = null;
                 _trail.Clear();
-                _turn.EndResolve();
+                if (_networkMode != NetworkMode.Client)
+                {
+                    _turn.EndResolve();
+                }
             }
         }
 
@@ -413,7 +431,10 @@ public class Game1 : Game
         if (_bannerTimer > 0f)
             _bannerTimer -= dt;
 
-        _turn.Update(gameTime);
+        if (_networkMode != NetworkMode.Client)
+        {
+            _turn.Update(gameTime);
+        }
 
         _previousMouse = mouse;
         _previousKeyboard = keyboard;
@@ -446,7 +467,11 @@ public class Game1 : Game
     {
         if (_networkMode == NetworkMode.Client)
         {
-            _client?.SendSelectPiece(piece.Id);
+            // Apply optimistically for responsive visuals, then confirm with host.
+            if (_turn.TrySelectPiece(piece))
+            {
+                _client?.SendSelectPiece(piece.Id);
+            }
             return;
         }
 
@@ -461,11 +486,11 @@ public class Game1 : Game
 
     private void UpdateAim(Vector2 mousePosition, KeyboardState keyboard)
     {
-        if (_turn.SelectedPiece == null)
+        if (_turn.SelectedPiece == null || !_turn.IsAiming)
             return;
 
         Vector2 origin = _turn.Phase == TurnPhase.AimExtension
-            ? _board.ClampInside(_turn.SelectedPiece.Position + Vector2.UnitX * 0.001f, _turn.SelectedPiece.PieceRadius)
+            ? _turn.AimBaseTarget
             : _turn.SelectedPiece.Position;
 
         Vector2 delta = mousePosition - origin;
@@ -503,6 +528,8 @@ public class Game1 : Game
     {
         if (_networkMode == NetworkMode.Client)
         {
+            // Apply optimistically so the indicator follows the mouse immediately.
+            _turn.SetAim(target);
             _client?.SendSetAim(target);
             return;
         }
@@ -535,6 +562,7 @@ public class Game1 : Game
     {
         if (_networkMode == NetworkMode.Client)
         {
+            _turn.Cancel();
             _client?.SendCancel();
             return;
         }
@@ -696,10 +724,11 @@ public class Game1 : Game
 
         Effects.DrawDashedRing(_spriteBatch, _pixel, selected.Position, radius, ringColor, 2f, 24f, time * 0.5f);
 
-        if (_turn.Phase is TurnPhase.AimBase or TurnPhase.AimExtension)
+        if (_turn.IsAiming)
         {
             Vector2 aimOrigin = selected.Position;
             Vector2 aimTarget = _turn.AimBaseTarget;
+            radius = selected.EffectiveMovementRadius(_turn.ActivePlayer);
 
             if (_turn.Phase == TurnPhase.AimExtension)
             {
@@ -843,14 +872,22 @@ public class Game1 : Game
         string statusText = GetNetworkStatusText();
         string localText = localPlayer != null ? $"You: {localPlayer.Name}" : "You: —";
         string activeText = _turn.ActivePlayer != null ? $"Turn: {_turn.ActivePlayer.Name}" : "Turn: —";
+        string pingText = _networkMode == NetworkMode.Client && _client?.IsConnected == true
+            ? $"Ping: {(_client.PingMs >= 0 ? $"{_client.PingMs} ms" : "—")}"
+            : null;
 
-        string[] lines =
+        var lines = new List<string>
         {
             $"Mode: {modeText}",
             $"Status: {statusText}",
             localText,
             activeText
         };
+
+        if (pingText != null)
+        {
+            lines.Add(pingText);
+        }
 
         float maxWidth = 0f;
         foreach (var line in lines)
@@ -863,13 +900,14 @@ public class Game1 : Game
         int padding = 8;
         int lineHeight = 18;
         int x = GraphicsDevice.Viewport.Width - (int)maxWidth - padding * 2 - 8;
-        int y = GraphicsDevice.Viewport.Height - (lines.Length * lineHeight) - padding * 2 - 8;
+        int lineCount = lines.Count;
+        int y = GraphicsDevice.Viewport.Height - (lineCount * lineHeight) - padding * 2 - 8;
         int width = (int)maxWidth + padding * 2;
-        int height = lines.Length * lineHeight + padding * 2;
+        int height = lineCount * lineHeight + padding * 2;
 
         _spriteBatch.Draw(_pixel, new Rectangle(x, y, width, height), Color.Black * 0.55f);
 
-        for (int i = 0; i < lines.Length; i++)
+        for (int i = 0; i < lineCount; i++)
         {
             Color color = i == 0 || i == 1 ? Color.White : Color.LightGray;
             _spriteBatch.DrawString(font, lines[i], new Vector2(x + padding, y + padding + i * lineHeight), color);

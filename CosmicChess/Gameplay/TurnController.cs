@@ -69,6 +69,7 @@ public class TurnController
 
         // Seed a default aim direction toward the opponent so the piece always has a valid step.
         _lastAimDirection = ActivePlayer?.Id == 1 ? Vector2.UnitY : -Vector2.UnitY;
+        _aimRawTarget = piece.Position + _lastAimDirection * piece.EffectiveMovementRadius(ActivePlayer);
         ComputeAimTargets();
         return true;
     }
@@ -78,6 +79,8 @@ public class TurnController
         _aimRawTarget = target;
         ComputeAimTargets();
     }
+
+    public bool IsAiming => Phase is TurnPhase.AimBase or TurnPhase.AimExtension;
 
     private void ComputeAimTargets()
     {
@@ -128,6 +131,10 @@ public class TurnController
             if (hasExtension)
             {
                 SetPhase(TurnPhase.AimExtension);
+                // Seed a default extension direction continuing from the base aim
+                // so the indicator points somewhere useful until the mouse moves.
+                _aimRawTarget = _baseTarget + _lastAimDirection * Piece.ExtensionRadius;
+                ComputeAimTargets();
             }
             else
             {
@@ -359,6 +366,7 @@ public class TurnController
             Tick = tick,
             Phase = Phase,
             ActivePlayerId = ActivePlayer?.Id ?? 0,
+            SelectedPieceId = SelectedPiece?.Id,
             WinnerPlayerId = Winner?.Id
         };
 
@@ -390,6 +398,13 @@ public class TurnController
                     SubjugatedByPieceId = piece.SubjugatedBy?.Id
                 });
             }
+        }
+
+        if (IsAiming)
+        {
+            snapshot.AimRawTarget = _aimRawTarget;
+            snapshot.AimBaseTarget = _baseTarget;
+            snapshot.AimExtensionTarget = _committedPosition;
         }
 
         return snapshot;
@@ -494,6 +509,29 @@ public class TurnController
             }
         }
 
+        // Update selected piece. Preserve local optimistic selection if the server
+        // has not yet acknowledged a piece (snapshot.SelectedPieceId is null) but
+        // the client is currently aiming locally.
+        if (snapshot.SelectedPieceId.HasValue)
+        {
+            var selectedId = snapshot.SelectedPieceId.Value;
+            if (SelectedPiece == null || SelectedPiece.Id != selectedId)
+            {
+                SelectedPiece = pieceMap.TryGetValue(selectedId, out var piece) ? piece : null;
+                if (SelectedPiece != null)
+                {
+                    foreach (var p in pieceMap.Values)
+                        p.Selected = false;
+                    SelectedPiece.Selected = true;
+                    PieceSelected?.Invoke(SelectedPiece);
+                }
+            }
+        }
+        else if (!IsAiming || ActivePlayer?.Id != (SelectedPiece?.OwnerId ?? -1))
+        {
+            SelectedPiece = null;
+        }
+
         // Update active player and phase.
         if (ActivePlayer == null || ActivePlayer.Id != snapshot.ActivePlayerId)
         {
@@ -522,9 +560,23 @@ public class TurnController
         }
 
         // Update internal aim state from selected piece position when applicable.
-        if (SelectedPiece != null && Phase is TurnPhase.AimBase or TurnPhase.AimExtension)
+        // Prefer explicit server aim targets so the client indicator matches the host.
+        if (SelectedPiece != null && IsAiming)
         {
-            ComputeAimTargets();
+            bool hasServerAim = snapshot.AimRawTarget.HasValue
+                && snapshot.AimBaseTarget.HasValue
+                && snapshot.AimExtensionTarget.HasValue;
+
+            if (hasServerAim)
+            {
+                _aimRawTarget = snapshot.AimRawTarget.Value;
+                _baseTarget = snapshot.AimBaseTarget.Value;
+                _committedPosition = snapshot.AimExtensionTarget.Value;
+            }
+            else
+            {
+                ComputeAimTargets();
+            }
         }
     }
 }
