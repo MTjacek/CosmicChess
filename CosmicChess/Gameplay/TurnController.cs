@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using CosmicChess.Network.Messages;
 using Microsoft.Xna.Framework;
@@ -509,27 +510,37 @@ public class TurnController
             }
         }
 
-        // Update selected piece. Preserve local optimistic selection if the server
-        // has not yet acknowledged a piece (snapshot.SelectedPieceId is null) but
-        // the client is currently aiming locally.
+        // Update selected piece. The snapshot is authoritative; never preserve a
+        // local selection that contradicts it. Also reject a selection whose owner
+        // is not the active player, which guards against stale commit/resolving
+        // snapshots that still reference the piece that just moved.
         if (snapshot.SelectedPieceId.HasValue)
         {
             var selectedId = snapshot.SelectedPieceId.Value;
-            if (SelectedPiece == null || SelectedPiece.Id != selectedId)
+            var piece = pieceMap.TryGetValue(selectedId, out var p) ? p : null;
+            if (piece != null && piece.OwnerId == snapshot.ActivePlayerId)
             {
-                SelectedPiece = pieceMap.TryGetValue(selectedId, out var piece) ? piece : null;
-                if (SelectedPiece != null)
+                if (SelectedPiece == null || SelectedPiece.Id != piece.Id)
                 {
-                    foreach (var p in pieceMap.Values)
-                        p.Selected = false;
+                    foreach (var existing in pieceMap.Values)
+                        existing.Selected = false;
+                    SelectedPiece = piece;
                     SelectedPiece.Selected = true;
                     PieceSelected?.Invoke(SelectedPiece);
                 }
             }
+            else
+            {
+                if (piece != null && piece.OwnerId != snapshot.ActivePlayerId)
+                {
+                    Debug.WriteLine($"[TurnController] snapshot selected piece {piece.Id} owned by {piece.OwnerId} but active player is {snapshot.ActivePlayerId}; clearing selection");
+                }
+                ClearSelectedPiece(pieceMap);
+            }
         }
-        else if (!IsAiming || ActivePlayer?.Id != (SelectedPiece?.OwnerId ?? -1))
+        else
         {
-            SelectedPiece = null;
+            ClearSelectedPiece(pieceMap);
         }
 
         // Update active player and phase.
@@ -576,6 +587,20 @@ public class TurnController
             else
             {
                 ComputeAimTargets();
+            }
+        }
+    }
+
+    private void ClearSelectedPiece(Dictionary<int, Piece> pieceMap)
+    {
+        if (SelectedPiece != null)
+        {
+            SelectedPiece.Selected = false;
+            SelectedPiece = null;
+            if (pieceMap != null)
+            {
+                foreach (var p in pieceMap.Values)
+                    p.Selected = false;
             }
         }
     }

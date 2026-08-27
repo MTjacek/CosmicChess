@@ -58,6 +58,13 @@ public class Game1 : Game
     // Snapshot queue for host (marshalled to main thread)
     private readonly ConcurrentQueue<GameSnapshot> _hostSnapshots = new();
 
+    // Host state broadcast batching. Set by local input or command processing;
+    // flushed once at the end of Update to avoid multiple snapshots per frame.
+    private bool _hostStateDirty;
+
+    // Last snapshot tick applied on the client; out-of-order snapshots are dropped.
+    private int _lastClientSnapshotTick = -1;
+
     // Input
     private MouseState _previousMouse;
     private KeyboardState _previousKeyboard;
@@ -278,6 +285,16 @@ public class Game1 : Game
                         var snapshot = envelope.Payload.Deserialize<GameSnapshot>(NetJson.Options);
                         if (snapshot != null)
                         {
+                            // TCP preserves order, but the receive loop may deliver data
+                            // across frames and optimistic client state can advance ahead
+                            // of stale command responses. Ignore older snapshots.
+                            if (snapshot.Tick <= _lastClientSnapshotTick)
+                            {
+                                Debug.WriteLine($"[Game1] dropping out-of-order snapshot tick {snapshot.Tick} (latest {_lastClientSnapshotTick})");
+                                continue;
+                            }
+
+                            _lastClientSnapshotTick = snapshot.Tick;
                             _turn.ApplySnapshot(snapshot);
                             if (_players.Length == 0)
                             {
@@ -300,7 +317,6 @@ public class Game1 : Game
                 _server.BroadcastSnapshot(snapshot);
             }
 
-            bool stateChanged = false;
             while (_server?.TryDequeueCommand(out var commandJson) == true)
             {
                 var envelope = JsonSerializer.Deserialize<Envelope>(commandJson, NetJson.Options);
@@ -316,7 +332,7 @@ public class Game1 : Game
                         {
                             var piece = _players.SelectMany(p => p.Pieces).FirstOrDefault(p => p.Id == cmd.PieceId);
                             if (piece != null)
-                                stateChanged |= _turn.TrySelectPiece(piece);
+                                _hostStateDirty |= _turn.TrySelectPiece(piece);
                         }
                         break;
                     }
@@ -326,29 +342,27 @@ public class Game1 : Game
                         if (cmd != null)
                         {
                             _turn.SetAim(cmd.Target);
-                            stateChanged = true;
+                            _hostStateDirty = true;
                         }
                         break;
                     }
                     case "commit":
                         _turn.CommitAim();
-                        stateChanged = true;
+                        _hostStateDirty = true;
                         break;
                     case "cancel":
                         _turn.Cancel();
-                        stateChanged = true;
+                        _hostStateDirty = true;
                         break;
                     case "rematch":
                         ResetGame();
-                        stateChanged = true;
+                        _hostStateDirty = true;
                         break;
                 }
             }
 
-            if (stateChanged)
-            {
-                BroadcastSnapshot();
-            }
+            // Local host input methods (SelectPiece/SetAim/etc.) also set _hostStateDirty.
+            // Turn-end resolution is handled in the animation completion block below.
         }
 
         if (_turn.Phase == TurnPhase.GameOver)
@@ -413,6 +427,7 @@ public class Game1 : Game
                 if (_networkMode != NetworkMode.Client)
                 {
                     _turn.EndResolve();
+                    _hostStateDirty = true;
                 }
             }
         }
@@ -434,6 +449,13 @@ public class Game1 : Game
         if (_networkMode != NetworkMode.Client)
         {
             _turn.Update(gameTime);
+        }
+
+        // Flush one authoritative snapshot per frame on the host if anything changed.
+        if (_networkMode == NetworkMode.Host && _hostStateDirty)
+        {
+            _hostStateDirty = false;
+            BroadcastSnapshot();
         }
 
         _previousMouse = mouse;
@@ -480,7 +502,7 @@ public class Game1 : Game
 
         if (_networkMode == NetworkMode.Host)
         {
-            BroadcastSnapshot();
+            _hostStateDirty = true;
         }
     }
 
@@ -538,7 +560,7 @@ public class Game1 : Game
 
         if (_networkMode == NetworkMode.Host)
         {
-            BroadcastSnapshot();
+            _hostStateDirty = true;
         }
     }
 
@@ -554,7 +576,10 @@ public class Game1 : Game
 
         if (_networkMode == NetworkMode.Host)
         {
-            BroadcastSnapshot();
+            // Don't broadcast immediately: the move enters CommitBase/CommitExtension,
+            // and broadcasting now would send a snapshot with a stale SelectedPieceId
+            // and the old ActivePlayerId. Wait for EndResolve/FinishTurn in Update.
+            _hostStateDirty = true;
         }
     }
 
@@ -571,7 +596,7 @@ public class Game1 : Game
 
         if (_networkMode == NetworkMode.Host)
         {
-            BroadcastSnapshot();
+            _hostStateDirty = true;
         }
     }
 
@@ -587,7 +612,7 @@ public class Game1 : Game
 
         if (_networkMode == NetworkMode.Host)
         {
-            BroadcastSnapshot();
+            _hostStateDirty = true;
         }
     }
 

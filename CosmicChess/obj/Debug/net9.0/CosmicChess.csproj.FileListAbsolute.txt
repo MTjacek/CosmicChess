@@ -41,3 +41,8 @@ c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\obj\Debug\net9.0\re
 c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\obj\Debug\net9.0\CosmicChess.pdb
 c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\obj\Debug\net9.0\CosmicChess.genruntimeconfig.cache
 c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\CosmicChess\obj\Debug\net9.0\ref\CosmicChess.dll
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\build_check\Content\Fonts\times.ttf
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\build_check\CosmicChess.exe
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\build_check\CosmicChess.deps.json
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\build_check\CosmicChess.runtimeconfig.json
+c:\Users\Oconn\OneDrive\Desktop\Game\CosmicChess\build_check\CosmicChess.dll
