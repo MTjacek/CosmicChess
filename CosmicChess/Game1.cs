@@ -59,7 +59,6 @@ public class Game1 : Game
     private readonly ConcurrentQueue<GameSnapshot> _hostSnapshots = new();
 
     // Client-side prediction
-    private readonly HashSet<int> _predictedMovePieceIds = new();
     private Vector2 _lastSentAim;
     private float _aimSendAccumulator;
     private const float AimSendInterval = 0.05f;
@@ -216,11 +215,6 @@ public class Game1 : Game
         // the animation. This prevents the client from snapping a piece back to
         // the start of its move when a host snapshot arrives mid-animation.
         if (_movePiece == piece && _moveTarget == piece.Position)
-            return;
-
-        // If we predicted this move locally, the animation already started.
-        // Don't restart it when the authoritative snapshot confirms it.
-        if (_predictedMovePieceIds.Remove(piece.Id))
             return;
 
         _movePiece = piece;
@@ -642,10 +636,28 @@ public class Game1 : Game
         if (_networkMode == NetworkMode.Client)
         {
             // Predict the commit locally so the piece starts moving immediately.
-            if (_turn.SelectedPiece != null)
-                _predictedMovePieceIds.Add(_turn.SelectedPiece.Id);
-            _turn.CommitAim();
-            _client?.SendCommitAim();
+            // The simulation snaps the piece to its target; we rewind it to the
+            // start position and drive the visual with the normal animation loop.
+            var piece = _turn.SelectedPiece;
+            if (piece != null)
+            {
+                var from = piece.Position;
+                _turn.CommitAim();
+                var to = piece.Position;
+
+                piece.Position = from;
+                _movePiece = piece;
+                _moveStart = from;
+                _moveTarget = to;
+                _moveAnim.Start(0.5f, Easing.EaseOutQuad);
+                _trail.Clear();
+
+                _client?.SendCommitAim();
+            }
+            else
+            {
+                _client?.SendCommitAim();
+            }
             return;
         }
 
