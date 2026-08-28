@@ -58,6 +58,14 @@ public class Game1 : Game
     // Snapshot queue for host (marshalled to main thread)
     private readonly ConcurrentQueue<GameSnapshot> _hostSnapshots = new();
 
+    // Client-side prediction
+    private readonly HashSet<int> _predictedMovePieceIds = new();
+    private Vector2 _lastSentAim;
+    private float _aimSendAccumulator;
+    private const float AimSendInterval = 0.05f;
+    private const float AimSendThreshold = 2f;
+    private int _lastClientActivePlayerId = -1;
+
     // Host state broadcast batching. Set by local input or command processing;
     // flushed once at the end of Update to avoid multiple snapshots per frame.
     private bool _hostStateDirty;
@@ -210,6 +218,11 @@ public class Game1 : Game
         if (_movePiece == piece && _moveTarget == piece.Position)
             return;
 
+        // If we predicted this move locally, the animation already started.
+        // Don't restart it when the authoritative snapshot confirms it.
+        if (_predictedMovePieceIds.Remove(piece.Id))
+            return;
+
         _movePiece = piece;
         _moveStart = from;
         _moveTarget = piece.Position;
@@ -275,6 +288,8 @@ public class Game1 : Game
 
         if (_networkMode == NetworkMode.Client)
         {
+            _aimSendAccumulator += dt;
+
             while (_client?.TryDequeueSnapshot(out var snapshotJson) == true)
             {
                 try
@@ -295,11 +310,7 @@ public class Game1 : Game
                             }
 
                             _lastClientSnapshotTick = snapshot.Tick;
-                            _turn.ApplySnapshot(snapshot);
-                            if (_players.Length == 0)
-                            {
-                                _players = _turn.Players.ToArray();
-                            }
+                            ReconcileSnapshot(snapshot);
                         }
                     }
                 }
@@ -506,6 +517,59 @@ public class Game1 : Game
         }
     }
 
+    private void ReconcileSnapshot(GameSnapshot snapshot)
+    {
+        // Drain pending commands that the host has now confirmed.
+        DrainConfirmedPendingCommands(snapshot);
+
+        // Apply the authoritative snapshot. If our prediction diverged,
+        // ApplySnapshot will move pieces back and raise PieceMoved/etc.
+        _turn.ApplySnapshot(snapshot);
+
+        if (_players.Length == 0)
+        {
+            _players = _turn.Players.ToArray();
+        }
+
+        _lastClientActivePlayerId = snapshot.ActivePlayerId;
+    }
+
+    private void DrainConfirmedPendingCommands(GameSnapshot snapshot)
+    {
+        if (_client == null)
+            return;
+
+        // A commit/cancel has definitely been processed if the active player
+        // changed or the turn reset to Idle after a resolving/commit phase.
+        bool turnAdvanced = _turn.ActivePlayer?.Id != snapshot.ActivePlayerId;
+        bool turnResetToIdle = snapshot.Phase == TurnPhase.Idle
+            && (_turn.Phase == TurnPhase.CommitBase
+                || _turn.Phase == TurnPhase.CommitExtension
+                || _turn.Phase == TurnPhase.Resolving);
+
+        if (turnAdvanced || turnResetToIdle)
+        {
+            _client.DrainPendingCommands();
+            return;
+        }
+
+        // For aim/select/cancel in the same turn, drain commands that are
+        // older than half the current round-trip time.
+        long now = _client.PingTimerElapsedMs;
+        long confirmThresholdMs = _client.PingMs >= 0 ? _client.PingMs / 2 : 100;
+
+        while (_client.TryDequeuePendingCommand(out var cmd))
+        {
+            long age = now - (cmd.SentAtMs ?? 0);
+            if (age < confirmThresholdMs)
+            {
+                // Not confirmed yet; put it back at the front of the queue.
+                _client.EnqueuePendingCommand(cmd);
+                break;
+            }
+        }
+    }
+
     private void UpdateAim(Vector2 mousePosition, KeyboardState keyboard)
     {
         if (_turn.SelectedPiece == null || !_turn.IsAiming)
@@ -552,7 +616,16 @@ public class Game1 : Game
         {
             // Apply optimistically so the indicator follows the mouse immediately.
             _turn.SetAim(target);
-            _client?.SendSetAim(target);
+
+            bool shouldSend = _aimSendAccumulator >= AimSendInterval
+                || Vector2.Distance(target, _lastSentAim) > AimSendThreshold;
+
+            if (shouldSend)
+            {
+                _lastSentAim = target;
+                _aimSendAccumulator = 0f;
+                _client?.SendSetAim(target);
+            }
             return;
         }
 
@@ -568,6 +641,10 @@ public class Game1 : Game
     {
         if (_networkMode == NetworkMode.Client)
         {
+            // Predict the commit locally so the piece starts moving immediately.
+            if (_turn.SelectedPiece != null)
+                _predictedMovePieceIds.Add(_turn.SelectedPiece.Id);
+            _turn.CommitAim();
             _client?.SendCommitAim();
             return;
         }

@@ -19,6 +19,7 @@ public sealed class NetworkClient : IDisposable
     private Task _connectTask;
 
     private readonly ConcurrentQueue<string> _incomingSnapshots = new();
+    private readonly ConcurrentQueue<PendingCommand> _pendingCommands = new();
 
     private long _lastPingSent;
     private long _lastPongReceived;
@@ -27,11 +28,14 @@ public sealed class NetworkClient : IDisposable
     private const float PingIntervalSeconds = 1f;
     private float _pingAccumulator;
 
+    private int _nextCommandSequence;
+
     public int LocalPlayerId { get; private set; } = -1;
     public bool IsConnected => _connection?.IsConnected == true;
     public bool ConnectionFailed { get; private set; }
     public string FailureReason { get; private set; }
     public int PingMs => _currentPingMs;
+    public long PingTimerElapsedMs => _pingTimer.ElapsedMilliseconds;
 
 #pragma warning disable CS0067
     public event Action Disconnected;
@@ -120,6 +124,21 @@ public sealed class NetworkClient : IDisposable
         return _incomingSnapshots.TryDequeue(out json);
     }
 
+    public void EnqueuePendingCommand(PendingCommand command)
+    {
+        _pendingCommands.Enqueue(command);
+    }
+
+    public bool TryDequeuePendingCommand(out PendingCommand command)
+    {
+        return _pendingCommands.TryDequeue(out command);
+    }
+
+    public void DrainPendingCommands()
+    {
+        while (_pendingCommands.TryDequeue(out _)) { }
+    }
+
     public void Update(float deltaSeconds)
     {
         if (!IsConnected)
@@ -173,11 +192,40 @@ public sealed class NetworkClient : IDisposable
         }
     }
 
-    public void SendSelectPiece(int pieceId) => _ = SendAsync("select", new SelectPieceCommand { PieceId = pieceId });
-    public void SendSetAim(Vector2 target) => _ = SendAsync("aim", new SetAimCommand { Target = target });
-    public void SendCommitAim() => _ = SendAsync("commit", new CommitAimCommand());
-    public void SendCancel() => _ = SendAsync("cancel", new CancelCommand());
-    public void SendRequestRematch() => _ = SendAsync("rematch", new RequestRematchCommand());
+    public void SendSelectPiece(int pieceId)
+    {
+        var sequence = Interlocked.Increment(ref _nextCommandSequence);
+        EnqueuePendingCommand(new PendingCommand { Sequence = sequence, Type = "select", PieceId = pieceId, SentAtMs = _pingTimer.ElapsedMilliseconds });
+        _ = SendAsync("select", new SelectPieceCommand { PieceId = pieceId });
+    }
+
+    public void SendSetAim(Vector2 target)
+    {
+        var sequence = Interlocked.Increment(ref _nextCommandSequence);
+        EnqueuePendingCommand(new PendingCommand { Sequence = sequence, Type = "aim", Target = target, SentAtMs = _pingTimer.ElapsedMilliseconds });
+        _ = SendAsync("aim", new SetAimCommand { Target = target });
+    }
+
+    public void SendCommitAim()
+    {
+        var sequence = Interlocked.Increment(ref _nextCommandSequence);
+        EnqueuePendingCommand(new PendingCommand { Sequence = sequence, Type = "commit", SentAtMs = _pingTimer.ElapsedMilliseconds });
+        _ = SendAsync("commit", new CommitAimCommand());
+    }
+
+    public void SendCancel()
+    {
+        var sequence = Interlocked.Increment(ref _nextCommandSequence);
+        EnqueuePendingCommand(new PendingCommand { Sequence = sequence, Type = "cancel", SentAtMs = _pingTimer.ElapsedMilliseconds });
+        _ = SendAsync("cancel", new CancelCommand());
+    }
+
+    public void SendRequestRematch()
+    {
+        var sequence = Interlocked.Increment(ref _nextCommandSequence);
+        EnqueuePendingCommand(new PendingCommand { Sequence = sequence, Type = "rematch", SentAtMs = _pingTimer.ElapsedMilliseconds });
+        _ = SendAsync("rematch", new RequestRematchCommand());
+    }
 
     public void Dispose()
     {
